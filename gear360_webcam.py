@@ -185,7 +185,7 @@ def main() -> None:
         sys.exit(1)
 
     # Expose handles so emergency_stop() can reach them from any context
-    register_usb_state(ep_out, ep_in_cctrl, dev)
+    register_usb_state(ep_out, ep_in_cctrl, dev, ep_in_video)
 
     print(
         f"[USB] ep_out=0x{ep_out.bEndpointAddress:02X}  "

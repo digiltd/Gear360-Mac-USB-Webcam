@@ -18,6 +18,7 @@ Video framing: chunks `00VD` (video, payload after an 8-byte sub-header is HEVC)
 ## Hard-won gotchas (do not relearn these)
 - **Set the stream profile BEFORE lens mode.** Setting lens mode 0 (dual) first makes the camera stop answering; it then needs a power cycle.
 - **Always end with STREAM STOP.** Killing the process without it, or stopping while video isn't being read, can wedge the camera (all commands time out → unplug/power-cycle). When backgrounding, stop with `kill -TERM` (background `nohup` jobs ignore SIGINT); never `kill -9`.
+- **Keep draining video (EP 0x81) until STREAM STOP is acked.** If the decode thread exits (q/Esc/Ctrl+C) and nothing reads video while outputs close, the camera stalls and STREAM STOP times out (Errno 60) → power-cycle needed. `start_video_drain()` in `utils/cleanup.py` takes over the pipe at shutdown; `emergency_stop()` retries STOP once.
 - Only one process can hold the camera. Check `pgrep -f gear360_webcam.py` before starting another (a leftover stream causes `Access denied`).
 - macOS: `ptpcamerad` auto-claims the MTP device → `[Errno 13] Access denied`. `suppress_ptpcamerad()` kills it in a loop during the MTP switch. No Zadig/sudo needed.
 - `CCTRL GET STATUS RESOLUTION` and `FRAME RATE` return a bare NAK (`15 02 03`) on this firmware; the resolution comes from the profile (config fallback). Other GETs work (`tools/probe_cctrl.py`).

@@ -412,6 +412,12 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         pass
     finally:
         stop_event.set()
+        # The decode thread is the only thing reading the camera's video pipe.
+        # Once it exits, hand the pipe to a drain thread *before* the slow closes
+        # below, or the camera stalls and then ignores STREAM STOP (Errno 60).
+        decode_thread.join(timeout=3.0)
+        from utils.cleanup import start_video_drain
+        start_video_drain()
         if vcam:
             vcam.close()
         if xr:
