@@ -4,13 +4,23 @@ A modular Python tool to stream live video from the Samsung Gear 360 (SM-R210) o
 
 ## macOS
 
-No Zadig/WinUSB or virtual camera driver is needed. The video goes straight into OBS over UDP.
+No Zadig/WinUSB or virtual camera driver is needed. Frames go straight into OBS, either through **Syphon** (default, lowest latency) or **MPEG-TS over UDP**.
 
 1. `./run_webcam.sh` (creates a venv, installs deps, starts streaming). If libusb is missing: `brew install libusb`.
-2. Quit Image Capture / Android File Transfer first, as they grab the camera in MTP mode.
+2. Quit Image Capture / Android File Transfer first, as they grab the camera in MTP mode. (The script also keeps killing macOS's `ptpcamerad`, which otherwise causes "Access denied".)
 3. Optional flags override `config.json` for one run, e.g. `./run_webcam.sh --profile 52-1 --no-preview`
-   (`--profile`, `--[no-]preview`, `--[no-]obs`, `--obs-url`, `--bitrate`, `--[no-]debug-timing`; see `--help`).
-4. In OBS: Add Source -> Media Source, untick *Local File*, Input `udp://127.0.0.1:5000`, Input Format `mpegts`, Network Buffering 0 MB (the URL, bitrate and `encoder` are set in `config.json` under `obs_stream`). For the lowest delay set Network Buffering to its minimum and untick *Use hardware decoding*.
+   (`--profile`, `--[no-]preview`, `--[no-]obs`, `--obs-mode syphon|udp`, `--obs-url`, `--bitrate`, `--[no-]crop`, `--[no-]debug-timing`; see `--help`).
+4. Stop with `q`/Esc in the preview or Ctrl+C so the camera receives STREAM STOP. If the camera ever stops responding, power-cycle it.
+
+### OBS: Syphon (default, `"obs_stream": {"mode": "syphon"}`)
+Add Source -> **Syphon Client** -> choose `Gear360 (Python)`. Frames are shared via the GPU with no encoding or buffering. Needs OBS 30+ (built-in Syphon plugin) and `syphon-python` (installed by `run_webcam.sh`).
+
+### OBS: UDP (`--obs-mode udp`)
+Add Source -> **Media Source**, untick *Local File*, Input `udp://127.0.0.1:5000`, Input Format `mpegts`. For the lowest delay set Network Buffering to its minimum and untick *Use hardware decoding*. URL, `bitrate` and `encoder` (`libx264` or `h264_videotoolbox`) are under `obs_stream` in `config.json`. Expect noticeably more delay than Syphon.
+
+### Notes
+- **Dual lens** (`stream_quality_profile` `0`, `1`, `2`) outputs a 2:1 frame (two fisheye circles). It is not cropped by default; single-lens profiles are cropped to 16:9. Override with `crop_to_16_9` (`"auto"`/`true`/`false`) or `--[no-]crop`.
+- Dual-lens frame rate is limited to 30 fps (profile 1); 60 fps is single-lens only (profile `50-x`).
 
 ---
 
@@ -76,7 +86,11 @@ pip install -r requirements.txt
 - `utils/`:
   - `mtp_switch.py`: Triggers the MTP to VR360 USB bulk streaming state.
   - `cctrl.py`: Encapsulates packet definitions and camera configuration commands.
-  - `video_stream.py`: Decodes HEVC frames via FFmpeg, crops/scales to 16:9, and pipes frames to OpenCV/pyvirtualcam.
+  - `video_stream.py`: Decodes HEVC frames via PyAV, crops/scales, applies filters, and feeds the preview, OBS output and virtual camera.
+  - `syphon_output.py` / `obs_output.py`: macOS Syphon and MPEG-TS-over-UDP outputs for OBS.
+  - `usb_backend.py`: Locates libusb and suppresses macOS `ptpcamerad`.
+- `tools/probe_cctrl.py`: Queries every CCTRL GET command and prints raw responses.
+- `AGENTS.md`: Architecture notes and gotchas for AI agents / new contributors.
 - `cctrl_commands.md`: Command reference guide.
 - `gear360_profiles.md`: Detailed list of supported camera quality profiles.
 

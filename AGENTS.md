@@ -1,0 +1,34 @@
+# AGENTS.md — Gear 360 webcam
+
+Streams a Samsung Gear 360 (SM-R210, 2017) over USB into OBS (macOS: Syphon or UDP) or a Windows virtual camera. Python, pyusb/libusb, PyAV (HEVC decode), OpenCV (preview/filters). No tests; verify against the real camera.
+
+## Flow (`gear360_webcam.py`)
+1. `switch_to_vr360()` — MTP commands to `04e8:6860` make the camera re-enumerate as `04e8:a50c` (`utils/mtp_switch.py`).
+2. `wait_for_vr360()` → `open_interfaces()` claims interface 0: EP `0x02` OUT, `0x82` IN (CCTRL text), `0x81` IN (video).
+3. `cctrl_sequence()` — set **profile, then lens mode**; `CCTRL STREAM START`.
+4. `pipe_to_opencv()` (`utils/video_stream.py`) — threads: USB unwrap+HEVC decode → crop/filters → [preview (main thread), Syphon/UDP "obs" thread, pyvirtualcam thread]. All queues are `maxsize=1` and drop stale frames (no backlog).
+5. Exit → `emergency_stop()` (`utils/cleanup.py`) sends `CCTRL STREAM STOP`. atexit + SIGTERM/SIGHUP (POSIX) / console handler (Windows).
+
+Video framing: chunks `00VD` (video, payload after an 8-byte sub-header is HEVC) and `00AU` (audio, ignored), 4-byte big-endian size at offset 4.
+
+## Config
+`config.json` (merged: defaults ← profile ← top-level keys ← CLI flags via `load_config(overrides)`). CLI flags are in `parse_args()`; they never write config. Profiles: dual `0/1/2`, single `50/51/52` with `-1` front / `-2` rear. See `gear360_profiles.md`, `cctrl_commands.md`.
+`obs_stream.mode`: `syphon` (macOS default, lowest latency) or `udp`. `crop_to_16_9`: `auto` = crop single-lens only.
+
+## Hard-won gotchas (do not relearn these)
+- **Set the stream profile BEFORE lens mode.** Setting lens mode 0 (dual) first makes the camera stop answering; it then needs a power cycle.
+- **Always end with STREAM STOP.** Killing the process without it, or stopping while video isn't being read, can wedge the camera (all commands time out → unplug/power-cycle). When backgrounding, stop with `kill -TERM` (background `nohup` jobs ignore SIGINT); never `kill -9`.
+- Only one process can hold the camera. Check `pgrep -f gear360_webcam.py` before starting another (a leftover stream causes `Access denied`).
+- macOS: `ptpcamerad` auto-claims the MTP device → `[Errno 13] Access denied`. `suppress_ptpcamerad()` kills it in a loop during the MTP switch. No Zadig/sudo needed.
+- `CCTRL GET STATUS RESOLUTION` and `FRAME RATE` return a bare NAK (`15 02 03`) on this firmware; the resolution comes from the profile (config fallback). Other GETs work (`tools/probe_cctrl.py`).
+- Dual-lens frames are 2:1; only profile 1/2 (1920x960) and 0 (2560x1280@15). 60 fps exists only in single-lens `50-x`.
+- Delay budget: our pipeline is ~40–60 ms (`--debug-timing`); most remaining delay is the camera's HEVC encoder. OBS Media Source/UDP adds noticeably more, which is why Syphon is the default.
+- macOS prints `objc: Class AVFFrameReceiver is implemented in both ...` (PyAV + OpenCV bundle FFmpeg). Benign so far.
+- Windows still needs Zadig/WinUSB (`utils/driver_check.py`) and `pyvirtualcam`; the Windows path is untested by the macOS port.
+
+## Tools
+- `./run_webcam.sh [flags]` — venv + deps + run (macOS/Linux). `run_webcam.bat` on Windows.
+- `.venv/bin/python tools/probe_cctrl.py` — probe all GET commands (needs the camera, not streaming).
+
+## Repo / git
+`origin` = upstream (FedericoCoccarelli/Gear360-Webcam, no write access); `fork` = digiltd/Gear360-Webcam. Work is on branch `macos-obs-support`. Commit trailer: `Co-Authored-By: Claude ...` as configured by the harness. `.venv/` and `__pycache__/` are gitignored.

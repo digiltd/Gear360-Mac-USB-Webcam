@@ -25,6 +25,8 @@ _DEFAULT_CONFIG = {
     "virtual_camera":        sys.platform == "win32",
     "obs_stream": {
         "enabled": sys.platform != "win32",
+        "mode":    "syphon" if sys.platform == "darwin" else "udp",   # "syphon" | "udp"
+        "syphon_name": "Gear360",
         "url":     "udp://127.0.0.1:5000",
         "bitrate": 8000000,
         "encoder": "libx264",   # "libx264" (lowest latency) | "h264_videotoolbox" | "auto"

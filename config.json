@@ -1,9 +1,12 @@
 {
   "preview": true,
+  "crop_to_16_9": "auto",
   "debug_timing": false,
   "virtual_camera": false,
   "obs_stream": {
     "enabled": true,
+    "mode": "syphon",
+    "syphon_name": "Gear360",
     "url": "udp://127.0.0.1:5000",
     "bitrate": 8000000,
     "encoder": "libx264"

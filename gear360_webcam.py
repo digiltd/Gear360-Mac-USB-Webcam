@@ -113,6 +113,10 @@ def parse_args(argv=None) -> dict:
                     help="show/hide the local preview window")
     ap.add_argument("--obs", action=argparse.BooleanOptionalAction,
                     help="enable/disable the UDP feed to OBS")
+    ap.add_argument("--crop", action=argparse.BooleanOptionalAction,
+                    help="force/skip the 16:9 crop (default: crop single-lens, keep full frame for dual)")
+    ap.add_argument("--obs-mode", choices=["syphon", "udp"],
+                    help="how to feed OBS: syphon (macOS, lowest latency) or udp (Media Source)")
     ap.add_argument("--obs-url", metavar="URL", help="OBS feed target, e.g. udp://127.0.0.1:5000")
     ap.add_argument("--bitrate", type=int, metavar="BPS", help="OBS encoder bitrate in bits/s")
     ap.add_argument("--virtual-camera", action=argparse.BooleanOptionalAction,
@@ -128,6 +132,8 @@ def parse_args(argv=None) -> dict:
     if a.debug_timing is not None:   o["debug_timing"] = a.debug_timing
     obs = {}
     if a.obs is not None:            obs["enabled"] = a.obs
+    if a.crop is not None:           o["crop_to_16_9"] = a.crop
+    if a.obs_mode is not None:       obs["mode"] = a.obs_mode
     if a.obs_url is not None:        obs["url"] = a.obs_url
     if a.bitrate is not None:        obs["bitrate"] = a.bitrate
     if obs:                          o["obs_stream"] = obs
@@ -211,6 +217,10 @@ def main() -> None:
             post_processing=config.get("post_processing", {}),
             obs_stream=config.get("obs_stream", {}),
             debug_timing=config.get("debug_timing", False),
+            # "crop_to_16_9": null/auto = crop single-lens only; true/false forces it
+            crop_16_9=(config.get("lens_mode", 1) != 0
+                       if config.get("crop_to_16_9") in (None, "auto")
+                       else bool(config["crop_to_16_9"])),
         )
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user")

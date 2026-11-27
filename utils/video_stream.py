@@ -117,7 +117,7 @@ def _build_pp_pipeline(pp, cv2, np):
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
                    use_virtual_cam=True, post_processing=None,
-                   obs_stream=None, debug_timing=False):
+                   obs_stream=None, debug_timing=False, crop_16_9=True):
     """4-thread pipeline: decode → post-process → [preview, vcam] (all independent)."""
     try:
         import cv2
@@ -131,7 +131,11 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     target_aspect  = 16.0 / 9.0
     current_aspect = cam_width / cam_height
 
-    if current_aspect > target_aspect:
+    if not crop_16_9:
+        # Keep the full camera frame (e.g. 2:1 dual-lens) — no cropping
+        out_width, out_height = cam_width, cam_height
+        crop_sl = (slice(None), slice(None))
+    elif current_aspect > target_aspect:
         # Wider than 16:9 — crop left/right
         out_height = cam_height
         out_width  = int(cam_height * target_aspect)
@@ -157,18 +161,28 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         except Exception as e:
             print(f"[WEBCAM] Error initializing virtual webcam (missing driver?): {e}")
 
-    # --- Direct OBS feed (MPEG-TS over UDP) ---
+    # --- Direct OBS feed: Syphon (macOS, lowest latency) or MPEG-TS over UDP ---
     obs = None
     obs_stream = obs_stream or {}
     if obs_stream.get("enabled", False):
-        try:
-            from utils.obs_output import ObsStreamer
-            obs = ObsStreamer(obs_stream.get("url", "udp://127.0.0.1:5000"),
-                              out_width, out_height, fps,
-                              int(obs_stream.get("bitrate", 8_000_000)),
-                              obs_stream.get("encoder", "auto"))
-        except Exception as e:
-            print(f"[OBS] Could not start OBS stream: {e}")
+        mode = obs_stream.get("mode", "udp")
+        if mode == "syphon":
+            try:
+                from utils.syphon_output import SyphonStreamer
+                obs = SyphonStreamer(obs_stream.get("syphon_name", "Gear360"),
+                                     out_width, out_height)
+            except Exception as e:
+                print(f"[SYPHON] Unavailable ({e}); falling back to UDP.")
+                mode = "udp"
+        if obs is None:
+            try:
+                from utils.obs_output import ObsStreamer
+                obs = ObsStreamer(obs_stream.get("url", "udp://127.0.0.1:5000"),
+                                  out_width, out_height, fps,
+                                  int(obs_stream.get("bitrate", 8_000_000)),
+                                  obs_stream.get("encoder", "auto"))
+            except Exception as e:
+                print(f"[OBS] Could not start OBS stream: {e}")
 
     if show_preview:
         print(f"[OPENCV] Preview window open ({out_width}x{out_height} - 16:9). Press 'q' or 'ESC' to close.")
