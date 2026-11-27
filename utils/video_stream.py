@@ -116,10 +116,10 @@ def _build_pp_pipeline(pp, cv2, np):
 
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
-                   use_virtual_cam=True, post_processing=None,
+                   post_processing=None,
                    obs_stream=None, debug_timing=False, crop_16_9=True,
                    xr_stream=None, stitch=None, save_frame=None):
-    """4-thread pipeline: decode → post-process → [preview, vcam] (all independent)."""
+    """Threaded pipeline: decode → post-process → [preview, OBS, XR] (all independent)."""
     try:
         import cv2
         import numpy as np
@@ -159,19 +159,6 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         out_height = int(cam_width / target_aspect)
         offset     = (cam_height - out_height) // 2
         crop_sl    = (slice(offset, offset + out_height), slice(None))
-
-    # --- Virtual webcam ---
-    vcam = None
-    if use_virtual_cam:
-        try:
-            import pyvirtualcam
-            vcam = pyvirtualcam.Camera(width=out_width, height=out_height,
-                                       fps=fps, fmt=pyvirtualcam.PixelFormat.BGR)
-            print(f"[WEBCAM] Sending stream to virtual webcam: {vcam.device}")
-        except ImportError:
-            print("[WEBCAM] Note: pyvirtualcam not installed. Running only local preview.")
-        except Exception as e:
-            print(f"[WEBCAM] Error initializing virtual webcam (missing driver?): {e}")
 
     # --- Direct OBS feed: Syphon (macOS, lowest latency) or MPEG-TS over UDP ---
     obs = None
@@ -225,7 +212,6 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     # --- Queues (maxsize=1 everywhere: always latest frame, never backlog) ---
     raw_queue   = queue.Queue(maxsize=1)  # decode  → pp
     frame_queue = queue.Queue(maxsize=1)  # pp      → preview
-    vcam_queue  = queue.Queue(maxsize=1)  # pp      → vcam
     obs_queue   = queue.Queue(maxsize=1)  # pp      → OBS encoder
     stop_event  = threading.Event()
     pp_count    = [0]
@@ -284,7 +270,6 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 continue
             if raw is None:
                 _put_latest(frame_queue, None)
-                _put_latest(vcam_queue,  None)
                 _put_latest(obs_queue,   None)
                 break
 
@@ -316,8 +301,6 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
 
             stats["pp_ms"].append((time.monotonic() - t_pp) * 1000)
             _put_latest(frame_queue, (t_usb, frame))
-            if vcam:
-                _put_latest(vcam_queue, frame)
             if obs:
                 _put_latest(obs_queue, frame)
             if xr:
@@ -326,21 +309,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 except Exception as xe:
                     print(f"[XR] Send error: {xe}")
 
-    # ── Thread 3: Virtual webcam sender ───────────────────────────────────
-    def vcam_thread_func():
-        while not stop_event.is_set():
-            try:
-                frame = vcam_queue.get(timeout=0.1)
-            except queue.Empty:
-                continue
-            if frame is None:
-                break
-            try:
-                vcam.send(frame)
-            except Exception:
-                pass
-
-    # ── Thread 4: OBS encoder/sender ──────────────────────────────────────
+    # ── Thread 3: OBS encoder/sender ──────────────────────────────────────
     def obs_thread_func():
         while not stop_event.is_set():
             try:
@@ -359,11 +328,6 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     pp_thread     = threading.Thread(target=pp_thread_func,     daemon=True)
     decode_thread.start()
     pp_thread.start()
-
-    vcam_thread = None
-    if vcam:
-        vcam_thread = threading.Thread(target=vcam_thread_func, daemon=True)
-        vcam_thread.start()
 
     obs_thread = None
     if obs:
@@ -418,8 +382,6 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         decode_thread.join(timeout=3.0)
         from utils.cleanup import start_video_drain
         start_video_drain()
-        if vcam:
-            vcam.close()
         if xr:
             xr.close()
         if obs:

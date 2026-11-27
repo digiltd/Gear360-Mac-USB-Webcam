@@ -1,13 +1,13 @@
 # AGENTS.md — Gear 360 webcam
 
-Streams a Samsung Gear 360 (SM-R210, 2017) over USB into OBS (macOS: Syphon or UDP) or a Windows virtual camera. Python, pyusb/libusb, PyAV (HEVC decode), OpenCV (preview/filters). No tests; verify against the real camera.
+Streams a Samsung Gear 360 (SM-R210, 2017) over USB into OBS (Syphon or UDP) or a Quest headset. macOS only. Python, pyusb/libusb, PyAV (HEVC decode), OpenCV (preview/filters). No tests; verify against the real camera.
 
 ## Flow (`gear360_webcam.py`)
 1. `switch_to_vr360()` — MTP commands to `04e8:6860` make the camera re-enumerate as `04e8:a50c` (`utils/mtp_switch.py`).
 2. `wait_for_vr360()` → `open_interfaces()` claims interface 0: EP `0x02` OUT, `0x82` IN (CCTRL text), `0x81` IN (video).
 3. `cctrl_sequence()` — set **profile, then lens mode**; `CCTRL STREAM START`.
-4. `pipe_to_opencv()` (`utils/video_stream.py`) — threads: USB unwrap+HEVC decode → crop/filters → [preview (main thread), Syphon/UDP "obs" thread, pyvirtualcam thread]. All queues are `maxsize=1` and drop stale frames (no backlog).
-5. Exit → `emergency_stop()` (`utils/cleanup.py`) sends `CCTRL STREAM STOP`. atexit + SIGTERM/SIGHUP (POSIX) / console handler (Windows).
+4. `pipe_to_opencv()` (`utils/video_stream.py`) — threads: USB unwrap+HEVC decode → crop/filters → [preview (main thread), Syphon/UDP "obs" thread, XR send]. All queues are `maxsize=1` and drop stale frames (no backlog).
+5. Exit → `emergency_stop()` (`utils/cleanup.py`) sends `CCTRL STREAM STOP`. atexit + SIGTERM/SIGHUP.
 
 Video framing: chunks `00VD` (video, payload after an 8-byte sub-header is HEVC) and `00AU` (audio, ignored), 4-byte big-endian size at offset 4.
 
@@ -25,7 +25,7 @@ Video framing: chunks `00VD` (video, payload after an 8-byte sub-header is HEVC)
 - Dual-lens frames are 2:1; only profile 1/2 (1920x960) and 0 (2560x1280@15). 60 fps exists only in single-lens `50-x`.
 - Delay budget: our pipeline is ~40–60 ms (`--debug-timing`); most remaining delay is the camera's HEVC encoder. OBS Media Source/UDP adds noticeably more, which is why Syphon is the default.
 - macOS prints `objc: Class AVFFrameReceiver is implemented in both ...` (PyAV + OpenCV bundle FFmpeg). Benign so far.
-- Windows still needs Zadig/WinUSB (`utils/driver_check.py`) and `pyvirtualcam`; the Windows path is untested by the macOS port.
+- Windows support was removed (Zadig/WinUSB check, pyvirtualcam, .bat). Syphon is macOS-only; UDP and XR output are probably portable but untested off macOS.
 
 ## VR headset output (`--xr`)
 `utils/xr_output.py` (aiortc + aiohttp, own asyncio thread) serves `web/` over HTTPS (self-signed cert in `.xr_cert/`, gitignored) and streams the post-processed frame as WebRTC H.264. Quest browser → `https://<LAN-IP>:8443` → three.js sphere + WebXR. `xr_stream` config block; data channel `ctrl` carries JSON (`XrStreamer.broadcast`). Verified in desktop Chromium with real stitched frames; not yet tried in the Quest itself.
@@ -35,7 +35,7 @@ Overlays/effects (Phase 2): JSON messages over the `ctrl` data channel — `text
 Dual profiles 0/1/2 send **two raw fisheye circles side by side** (not equirect). `DualFisheyeStitcher` remaps them to a 2:1 equirect with a feathered blend (~6 ms @1920x960), on by default for `lens_mode` 0 (`--no-stitch` to disable, `stitch` config block to tune). Measured on the SM-R210: both circles centred, radius ~470 px, left half = front lens, defaults (195° FOV, equidistant) look good. `--save-frame out.png` dumps a raw frame (frame 150) for calibration. Lens B's exposure lags at startup (dark for ~1 s).
 
 ## Tools
-- `./run_webcam.sh [flags]` — venv + deps + run (macOS/Linux). `run_webcam.bat` on Windows.
+- `./run_webcam.sh [flags]` — venv + deps + run (macOS).
 - `.venv/bin/python tools/probe_cctrl.py` — probe all GET commands (needs the camera, not streaming).
 
 ## Repo / git

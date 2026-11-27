@@ -2,7 +2,6 @@
 gear360_webcam.py — Entry point for the Samsung Gear 360 virtual webcam.
 
 Startup sequence:
-  0. Verify WinUSB drivers          (utils/driver_check.py)
   1. Switch camera to VR360 mode    (utils/mtp_switch.py)
   2. Wait for USB re-enumerate
   3. Open USB interfaces
@@ -16,7 +15,7 @@ import sys
 import time
 
 # Force UTF-8 stdout so binary framing bytes from the camera don't produce
-# garbled characters in cmd.exe / Windows Terminal (default cp1252/cp437).
+# garbled characters in the terminal.
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -61,7 +60,7 @@ def open_interfaces(dev):
     try:
         dev.set_configuration()
     except Exception as e:
-        print(f"[USB] Info: set_configuration failed (normal on Windows/macOS): {e}")
+        print(f"[USB] Info: set_configuration failed (normal on macOS): {e}")
 
     intf = dev[0].interfaces()[0]
     if sys.platform.startswith("linux"):
@@ -119,8 +118,6 @@ def parse_args(argv=None) -> dict:
                     help="how to feed OBS: syphon (macOS, lowest latency) or udp (Media Source)")
     ap.add_argument("--obs-url", metavar="URL", help="OBS feed target, e.g. udp://127.0.0.1:5000")
     ap.add_argument("--bitrate", type=int, metavar="BPS", help="OBS encoder bitrate in bits/s")
-    ap.add_argument("--virtual-camera", action=argparse.BooleanOptionalAction,
-                    help="enable/disable the pyvirtualcam output (Windows)")
     ap.add_argument("--xr", action=argparse.BooleanOptionalAction,
                     help="serve the feed to a VR headset (Quest) at https://<LAN-IP>:<xr-port>")
     ap.add_argument("--stitch", action=argparse.BooleanOptionalAction,
@@ -135,7 +132,6 @@ def parse_args(argv=None) -> dict:
     o: dict = {}
     if a.profile is not None:        o["stream_quality_profile"] = a.profile
     if a.preview is not None:        o["preview"] = a.preview
-    if a.virtual_camera is not None: o["virtual_camera"] = a.virtual_camera
     if a.debug_timing is not None:   o["debug_timing"] = a.debug_timing
     obs = {}
     if a.obs is not None:            obs["enabled"] = a.obs
@@ -155,14 +151,8 @@ def parse_args(argv=None) -> dict:
 
 def main() -> None:
     overrides = parse_args()
-    # Step 0: register emergency cleanup handlers (window close, logoff, etc.)
+    # Step 0: register emergency cleanup handlers (terminal close, SIGTERM, etc.)
     register_cleanup_handlers()
-
-    # Step 1: verify WinUSB drivers for both Gear 360 USB modes (Windows only;
-    # macOS/Linux talk to the device through libusb with no driver swap)
-    if sys.platform == "win32":
-        from utils.driver_check import verify_drivers
-        verify_drivers(abort_on_failure=True)
 
     # Step 2: load configuration
     config = load_config(overrides)
@@ -181,7 +171,7 @@ def main() -> None:
         import traceback
         traceback.print_exc()
         print(f"[USB] ERROR opening interfaces: {e}")
-        print("      Make sure you have installed WinUSB on both interfaces with Zadig")
+        print("      Quit Image Capture / Android File Transfer, and make sure libusb is installed (brew install libusb)")
         sys.exit(1)
 
     # Expose handles so emergency_stop() can reach them from any context
@@ -226,7 +216,6 @@ def main() -> None:
             brightness=config.get("brightness", 0),
             contrast=config.get("contrast", 1.0),
             show_preview=config.get("preview", True),
-            use_virtual_cam=config.get("virtual_camera", True),
             post_processing=config.get("post_processing", {}),
             obs_stream=config.get("obs_stream", {}),
             xr_stream=config.get("xr_stream", {}),

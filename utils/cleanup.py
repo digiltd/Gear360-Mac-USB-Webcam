@@ -1,12 +1,11 @@
 """
-utils/cleanup.py — Emergency USB cleanup and Windows console signal handling.
+utils/cleanup.py — Emergency USB cleanup and termination signal handling.
 
 Registers handlers that send CCTRL STREAM STOP and release USB resources
 in every termination scenario:
   - Normal exit / sys.exit()        → atexit
   - Ctrl+C                          → KeyboardInterrupt (handled in main)
-  - Forced window close / Ctrl+Break
-  - User logoff / system shutdown   → SetConsoleCtrlHandler (Windows only)
+  - Terminal closed / kill -TERM    → SIGHUP / SIGTERM handlers
 """
 
 import sys
@@ -124,53 +123,22 @@ def register_usb_state(ep_out, ep_in_cctrl, dev, ep_in_video=None) -> None:
 
 
 def register_cleanup_handlers() -> None:
-    """Register emergency_stop() with atexit and (on Windows) with the
-    console control handler so it fires on forced window close, Ctrl+Break,
-    user logoff, and system shutdown.
+    """Register emergency_stop() with atexit and the SIGTERM/SIGHUP handlers
+    so it fires on terminal close and `kill -TERM`.
 
     Call once at program startup, before any USB activity.
     """
     # atexit: covers normal sys.exit() and end-of-script
     atexit.register(emergency_stop, "program exit")
 
-    # POSIX (macOS/Linux): turn termination signals into a clean exit so
-    # atexit -> emergency_stop() runs (terminal closed, kill, etc.)
-    if sys.platform != "win32":
-        import signal
+    # Turn termination signals into a clean exit so atexit -> emergency_stop()
+    # runs (terminal closed, kill, etc.)
+    import signal
 
-        def _on_signal(signum, _frame):
-            emergency_stop(signal.Signals(signum).name)
-            sys.exit(0)
+    def _on_signal(signum, _frame):
+        emergency_stop(signal.Signals(signum).name)
+        sys.exit(0)
 
-        for name in ("SIGTERM", "SIGHUP"):
-            if hasattr(signal, name):
-                signal.signal(getattr(signal, name), _on_signal)
-        return
-
-    import ctypes
-
-    CTRL_C_EVENT        = 0
-    CTRL_BREAK_EVENT    = 1
-    CTRL_CLOSE_EVENT    = 2
-    CTRL_LOGOFF_EVENT   = 5
-    CTRL_SHUTDOWN_EVENT = 6
-
-    _CTRL_REASONS = {
-        CTRL_C_EVENT:        "Ctrl+C",
-        CTRL_BREAK_EVENT:    "Ctrl+Break",
-        CTRL_CLOSE_EVENT:    "console window closed",
-        CTRL_LOGOFF_EVENT:   "user logoff",
-        CTRL_SHUTDOWN_EVENT: "system shutdown",
-    }
-
-    HandlerRoutine = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_uint)
-
-    @HandlerRoutine
-    def _console_ctrl_handler(ctrl_type: int) -> bool:
-        reason = _CTRL_REASONS.get(ctrl_type, f"ctrl event {ctrl_type}")
-        emergency_stop(reason)
-        return False  # let the default handler proceed (terminates the process)
-
-    # Keep a module-level reference so the GC does not collect the callback
-    register_cleanup_handlers._win_handler = _console_ctrl_handler
-    ctypes.windll.kernel32.SetConsoleCtrlHandler(_console_ctrl_handler, True)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), _on_signal)

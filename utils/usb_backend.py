@@ -1,4 +1,4 @@
-"""utils/usb_backend.py — Locate a libusb backend on Windows, macOS and Linux."""
+"""utils/usb_backend.py — Locate a libusb backend (macOS/Linux)."""
 
 import os
 import sys

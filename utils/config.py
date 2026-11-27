@@ -22,9 +22,8 @@ _DEFAULT_PROFILE = {
 
 _DEFAULT_CONFIG = {
     "preview":               True,
-    "virtual_camera":        sys.platform == "win32",
     "obs_stream": {
-        "enabled": sys.platform != "win32",
+        "enabled": True,
         "mode":    "syphon" if sys.platform == "darwin" else "udp",   # "syphon" | "udp"
         "syphon_name": "Gear360",
         "url":     "udp://127.0.0.1:5000",
