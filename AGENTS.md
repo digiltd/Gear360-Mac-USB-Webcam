@@ -26,6 +26,12 @@ Video framing: chunks `00VD` (video, payload after an 8-byte sub-header is HEVC)
 - macOS prints `objc: Class AVFFrameReceiver is implemented in both ...` (PyAV + OpenCV bundle FFmpeg). Benign so far.
 - Windows still needs Zadig/WinUSB (`utils/driver_check.py`) and `pyvirtualcam`; the Windows path is untested by the macOS port.
 
+## VR headset output (`--xr`)
+`utils/xr_output.py` (aiortc + aiohttp, own asyncio thread) serves `web/` over HTTPS (self-signed cert in `.xr_cert/`, gitignored) and streams the post-processed frame as WebRTC H.264. Quest browser → `https://<LAN-IP>:8443` → three.js sphere + WebXR. `xr_stream` config block; data channel `ctrl` carries JSON (`XrStreamer.broadcast`). Server verified with synthetic frames; not yet tried in the Quest itself. Phase 2 (overlays/shader effects) not started.
+
+## Dual-lens stitching (`utils/stitch.py`)
+Dual profiles 0/1/2 send **two raw fisheye circles side by side** (not equirect). `DualFisheyeStitcher` remaps them to a 2:1 equirect with a feathered blend (~6 ms @1920x960), on by default for `lens_mode` 0 (`--no-stitch` to disable, `stitch` config block to tune). Measured on the SM-R210: both circles centred, radius ~470 px, left half = front lens, defaults (195° FOV, equidistant) look good. `--save-frame out.png` dumps a raw frame (frame 150) for calibration. Lens B's exposure lags at startup (dark for ~1 s).
+
 ## Tools
 - `./run_webcam.sh [flags]` — venv + deps + run (macOS/Linux). `run_webcam.bat` on Windows.
 - `.venv/bin/python tools/probe_cctrl.py` — probe all GET commands (needs the camera, not streaming).

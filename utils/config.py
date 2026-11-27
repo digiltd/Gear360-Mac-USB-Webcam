@@ -31,6 +31,11 @@ _DEFAULT_CONFIG = {
         "bitrate": 8000000,
         "encoder": "libx264",   # "libx264" (lowest latency) | "h264_videotoolbox" | "auto"
     },
+    "xr_stream": {
+        "enabled": False,
+        "port":    8443,
+        "bitrate": 6000000,
+    },
     "stream_quality_profile": 51,
     "brightness":            0,
     "contrast":              1.0,

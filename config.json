@@ -11,6 +11,11 @@
     "bitrate": 8000000,
     "encoder": "libx264"
   },
+  "xr_stream": {
+    "enabled": false,
+    "port": 8443,
+    "bitrate": 6000000
+  },
   "stream_quality_profile": "1",
   "brightness": 0,
   "contrast": 1.0,

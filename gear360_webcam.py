@@ -121,6 +121,13 @@ def parse_args(argv=None) -> dict:
     ap.add_argument("--bitrate", type=int, metavar="BPS", help="OBS encoder bitrate in bits/s")
     ap.add_argument("--virtual-camera", action=argparse.BooleanOptionalAction,
                     help="enable/disable the pyvirtualcam output (Windows)")
+    ap.add_argument("--xr", action=argparse.BooleanOptionalAction,
+                    help="serve the feed to a VR headset (Quest) at https://<LAN-IP>:<xr-port>")
+    ap.add_argument("--stitch", action=argparse.BooleanOptionalAction,
+                    help="stitch dual-fisheye to equirect (default on for dual-lens profiles)")
+    ap.add_argument("--save-frame", metavar="PNG",
+                    help="save one raw decoded frame to PNG (for lens calibration), then keep streaming")
+    ap.add_argument("--xr-port", type=int, metavar="PORT", help="HTTPS port for the headset page (default 8443)")
     ap.add_argument("--debug-timing", action=argparse.BooleanOptionalAction,
                     help="print per-stage timing every 2 seconds")
     a = ap.parse_args(argv)
@@ -137,6 +144,12 @@ def parse_args(argv=None) -> dict:
     if a.obs_url is not None:        obs["url"] = a.obs_url
     if a.bitrate is not None:        obs["bitrate"] = a.bitrate
     if obs:                          o["obs_stream"] = obs
+    if a.stitch is not None:         o["stitch"] = {"enabled": a.stitch}
+    if a.save_frame is not None:     o["save_frame"] = a.save_frame
+    xr = {}
+    if a.xr is not None:             xr["enabled"] = a.xr
+    if a.xr_port is not None:        xr["port"] = a.xr_port
+    if xr:                           o["xr_stream"] = xr
     return o
 
 
@@ -216,6 +229,11 @@ def main() -> None:
             use_virtual_cam=config.get("virtual_camera", True),
             post_processing=config.get("post_processing", {}),
             obs_stream=config.get("obs_stream", {}),
+            xr_stream=config.get("xr_stream", {}),
+            stitch=({**config.get("stitch", {}),
+                     "enabled": config.get("stitch", {}).get("enabled", True)
+                                and config.get("lens_mode", 1) == 0}),
+            save_frame=config.get("save_frame"),
             debug_timing=config.get("debug_timing", False),
             # "crop_to_16_9": null/auto = crop single-lens only; true/false forces it
             crop_16_9=(config.get("lens_mode", 1) != 0

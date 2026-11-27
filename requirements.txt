@@ -5,3 +5,5 @@ numpy
 pyvirtualcam; sys_platform == "win32"
 av
 syphon-python; sys_platform == "darwin"
+aiortc
+aiohttp

@@ -117,7 +117,8 @@ def _build_pp_pipeline(pp, cv2, np):
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
                    use_virtual_cam=True, post_processing=None,
-                   obs_stream=None, debug_timing=False, crop_16_9=True):
+                   obs_stream=None, debug_timing=False, crop_16_9=True,
+                   xr_stream=None, stitch=None, save_frame=None):
     """4-thread pipeline: decode → post-process → [preview, vcam] (all independent)."""
     try:
         import cv2
@@ -126,6 +127,17 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         print("[ERROR] To use preview, you must install opencv and numpy:")
         print("         pip install opencv-python numpy")
         return
+
+    # --- Dual-fisheye stitching (dual-lens profiles): output is the full 2:1 equirect frame ---
+    stitcher = None
+    if stitch and stitch.get("enabled", False):
+        try:
+            from utils.stitch import DualFisheyeStitcher
+            stitcher = DualFisheyeStitcher(cam_width, cam_height, cfg=stitch)
+            crop_16_9 = False
+            print(f"[STITCH] Dual-fisheye -> equirect {stitcher.out_w}x{stitcher.out_h}")
+        except Exception as e:
+            print(f"[STITCH] Disabled ({e})")
 
     # --- Output resolution and crop slice (computed once, reused per frame) ---
     target_aspect  = 16.0 / 9.0
@@ -184,6 +196,18 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             except Exception as e:
                 print(f"[OBS] Could not start OBS stream: {e}")
 
+    # --- VR headset feed (WebRTC + WebXR page served over HTTPS) ---
+    xr = None
+    xr_stream = xr_stream or {}
+    if xr_stream.get("enabled", False):
+        try:
+            from utils.xr_output import XrStreamer
+            xr = XrStreamer(out_width, out_height,
+                            int(xr_stream.get("port", 8443)),
+                            int(xr_stream.get("bitrate", 6_000_000)))
+        except Exception as e:
+            print(f"[XR] Could not start headset stream: {e}")
+
     if show_preview:
         print(f"[OPENCV] Preview window open ({out_width}x{out_height} - 16:9). Press 'q' or 'ESC' to close.")
     else:
@@ -198,6 +222,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     vcam_queue  = queue.Queue(maxsize=1)  # pp      → vcam
     obs_queue   = queue.Queue(maxsize=1)  # pp      → OBS encoder
     stop_event  = threading.Event()
+    pp_count    = [0]
 
     # --- Optional timing stats (config: "debug_timing": true) ---
     stats = {"dec_ms": [], "pp_ms": [], "age_ms": [], "frames": 0}
@@ -260,11 +285,16 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             t_usb, raw = raw
             t_pp = time.monotonic()
             try:
-                # Crop (pre-sliced, zero-copy view)
-                cropped = raw[crop_sl]
+                if save_frame and pp_count[0] == 150:   # raw frame for lens calibration
+                    cv2.imwrite(save_frame, raw)
+                    print(f"[CALIB] Saved raw {raw.shape[1]}x{raw.shape[0]} frame to {save_frame}")
+                pp_count[0] += 1
 
-                # Resize to output
-                frame = cv2.resize(cropped, (out_width, out_height))
+                if stitcher:
+                    frame = stitcher(raw)
+                else:
+                    # Crop (pre-sliced, zero-copy view), then resize to output
+                    frame = cv2.resize(raw[crop_sl], (out_width, out_height))
 
                 # Contrast / brightness
                 if contrast != 1.0 or brightness != 0:
@@ -284,6 +314,11 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 _put_latest(vcam_queue, frame)
             if obs:
                 _put_latest(obs_queue, frame)
+            if xr:
+                try:
+                    xr.send(frame)   # cheap: colour-convert + hand off to its own loop
+                except Exception as xe:
+                    print(f"[XR] Send error: {xe}")
 
     # ── Thread 3: Virtual webcam sender ───────────────────────────────────
     def vcam_thread_func():
@@ -373,6 +408,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         stop_event.set()
         if vcam:
             vcam.close()
+        if xr:
+            xr.close()
         if obs:
             if obs_thread:
                 obs_thread.join(timeout=1.0)
