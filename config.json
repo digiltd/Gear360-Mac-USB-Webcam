@@ -1,6 +1,11 @@
 {
   "preview": true,
-  "virtual_camera": true,
+  "virtual_camera": false,
+  "obs_stream": {
+    "enabled": true,
+    "url": "udp://127.0.0.1:5000",
+    "bitrate": 8000000
+  },
   "stream_quality_profile": "52-1",
   "brightness": 0,
   "contrast": 1.0,

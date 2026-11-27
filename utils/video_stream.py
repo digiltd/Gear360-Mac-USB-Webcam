@@ -116,7 +116,8 @@ def _build_pp_pipeline(pp, cv2, np):
 
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
-                   use_virtual_cam=True, post_processing=None):
+                   use_virtual_cam=True, post_processing=None,
+                   obs_stream=None):
     """4-thread pipeline: decode → post-process → [preview, vcam] (all independent)."""
     try:
         import cv2
@@ -156,6 +157,18 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         except Exception as e:
             print(f"[WEBCAM] Error initializing virtual webcam (missing driver?): {e}")
 
+    # --- Direct OBS feed (MPEG-TS over UDP) ---
+    obs = None
+    obs_stream = obs_stream or {}
+    if obs_stream.get("enabled", False):
+        try:
+            from utils.obs_output import ObsStreamer
+            obs = ObsStreamer(obs_stream.get("url", "udp://127.0.0.1:5000"),
+                              out_width, out_height, fps,
+                              int(obs_stream.get("bitrate", 8_000_000)))
+        except Exception as e:
+            print(f"[OBS] Could not start OBS stream: {e}")
+
     if show_preview:
         print(f"[OPENCV] Preview window open ({out_width}x{out_height} - 16:9). Press 'q' or 'ESC' to close.")
     else:
@@ -168,6 +181,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     raw_queue   = queue.Queue(maxsize=1)  # decode  → pp
     frame_queue = queue.Queue(maxsize=1)  # pp      → preview
     vcam_queue  = queue.Queue(maxsize=1)  # pp      → vcam
+    obs_queue   = queue.Queue(maxsize=1)  # pp      → OBS encoder
     stop_event  = threading.Event()
 
     def _put_latest(q, item):
@@ -220,6 +234,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             if raw is None:
                 _put_latest(frame_queue, None)
                 _put_latest(vcam_queue,  None)
+                _put_latest(obs_queue,   None)
                 break
 
             try:
@@ -244,6 +259,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             _put_latest(frame_queue, frame)
             if vcam:
                 _put_latest(vcam_queue, frame)
+            if obs:
+                _put_latest(obs_queue, frame)
 
     # ── Thread 3: Virtual webcam sender ───────────────────────────────────
     def vcam_thread_func():
@@ -259,6 +276,20 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             except Exception:
                 pass
 
+    # ── Thread 4: OBS encoder/sender ──────────────────────────────────────
+    def obs_thread_func():
+        while not stop_event.is_set():
+            try:
+                frame = obs_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if frame is None:
+                break
+            try:
+                obs.send(frame)
+            except Exception as e:
+                print(f"[OBS] Send error: {e}")
+
     # --- Start threads ---
     decode_thread = threading.Thread(target=decode_thread_func, daemon=True)
     pp_thread     = threading.Thread(target=pp_thread_func,     daemon=True)
@@ -269,6 +300,11 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     if vcam:
         vcam_thread = threading.Thread(target=vcam_thread_func, daemon=True)
         vcam_thread.start()
+
+    obs_thread = None
+    if obs:
+        obs_thread = threading.Thread(target=obs_thread_func, daemon=True)
+        obs_thread.start()
 
     # ── Main thread: preview display only ─────────────────────────────────
     try:
@@ -298,5 +334,9 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         stop_event.set()
         if vcam:
             vcam.close()
+        if obs:
+            if obs_thread:
+                obs_thread.join(timeout=1.0)
+            obs.close()
         if show_preview:
             cv2.destroyAllWindows()

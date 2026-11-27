@@ -22,7 +22,12 @@ _DEFAULT_PROFILE = {
 
 _DEFAULT_CONFIG = {
     "preview":               True,
-    "virtual_camera":        True,
+    "virtual_camera":        sys.platform == "win32",
+    "obs_stream": {
+        "enabled": sys.platform != "win32",
+        "url":     "udp://127.0.0.1:5000",
+        "bitrate": 8000000,
+    },
     "stream_quality_profile": 51,
     "brightness":            0,
     "contrast":              1.0,

@@ -25,9 +25,8 @@ if hasattr(sys.stdout, 'reconfigure'):
 
 import usb.core
 import usb.util
-import libusb_package
 
-from utils.driver_check import verify_drivers
+from utils.usb_backend  import get_backend
 from utils.mtp_switch   import switch_to_vr360
 from utils.cctrl        import cctrl_sequence, cctrl_send
 from utils.video_stream import pipe_to_opencv
@@ -47,7 +46,7 @@ def wait_for_vr360(timeout: int = 15):
     """Poll USB until the Gear 360 re-enumerates as a VR360 device."""
     print(f"[USB] Waiting for VR360 device {VID_VR360:04x}:{PID_VR360:04x}...")
     t0      = time.time()
-    backend = libusb_package.get_libusb1_backend()
+    backend = get_backend()
     while time.time() - t0 < timeout:
         dev = usb.core.find(idVendor=VID_VR360, idProduct=PID_VR360, backend=backend)
         if dev:
@@ -62,9 +61,15 @@ def open_interfaces(dev):
     try:
         dev.set_configuration()
     except Exception as e:
-        print(f"[USB] Info: set_configuration failed (normal on Windows): {e}")
+        print(f"[USB] Info: set_configuration failed (normal on Windows/macOS): {e}")
 
     intf = dev[0].interfaces()[0]
+    if sys.platform.startswith("linux"):
+        try:
+            if dev.is_kernel_driver_active(intf.bInterfaceNumber):
+                dev.detach_kernel_driver(intf.bInterfaceNumber)
+        except Exception:
+            pass
     usb.util.claim_interface(dev, intf.bInterfaceNumber)
 
     ep_out      = usb.util.find_descriptor(intf, custom_match=lambda e: e.bEndpointAddress == 0x02)
@@ -100,8 +105,11 @@ def main() -> None:
     # Step 0: register emergency cleanup handlers (window close, logoff, etc.)
     register_cleanup_handlers()
 
-    # Step 1: verify WinUSB drivers for both Gear 360 USB modes
-    verify_drivers(abort_on_failure=True)
+    # Step 1: verify WinUSB drivers for both Gear 360 USB modes (Windows only;
+    # macOS/Linux talk to the device through libusb with no driver swap)
+    if sys.platform == "win32":
+        from utils.driver_check import verify_drivers
+        verify_drivers(abort_on_failure=True)
 
     # Step 2: load configuration
     config = load_config()
@@ -167,6 +175,7 @@ def main() -> None:
             show_preview=config.get("preview", True),
             use_virtual_cam=config.get("virtual_camera", True),
             post_processing=config.get("post_processing", {}),
+            obs_stream=config.get("obs_stream", {}),
         )
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user")

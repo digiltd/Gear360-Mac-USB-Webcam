@@ -84,8 +84,18 @@ def register_cleanup_handlers() -> None:
     # atexit: covers normal sys.exit() and end-of-script
     atexit.register(emergency_stop, "program exit")
 
-    # Windows console control handler
+    # POSIX (macOS/Linux): turn termination signals into a clean exit so
+    # atexit -> emergency_stop() runs (terminal closed, kill, etc.)
     if sys.platform != "win32":
+        import signal
+
+        def _on_signal(signum, _frame):
+            emergency_stop(signal.Signals(signum).name)
+            sys.exit(0)
+
+        for name in ("SIGTERM", "SIGHUP"):
+            if hasattr(signal, name):
+                signal.signal(getattr(signal, name), _on_signal)
         return
 
     import ctypes

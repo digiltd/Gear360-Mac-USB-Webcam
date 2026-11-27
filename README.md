@@ -2,7 +2,17 @@
 
 A modular Python tool to stream live video from the Samsung Gear 360 (SM-R210) over USB, apply real-time cropping to a 16:9 aspect ratio matching the active profile's target resolution, and stream it to a virtual webcam (e.g. OBS Virtual Camera or pyvirtualcam) under Windows.
 
-## Requirements & Installation
+## macOS
+
+No Zadig/WinUSB or virtual camera driver is needed. The video goes straight into OBS over UDP.
+
+1. `./run_webcam.sh` (creates a venv, installs deps, starts streaming). If libusb is missing: `brew install libusb`.
+2. Quit Image Capture / Android File Transfer first, as they grab the camera in MTP mode.
+3. In OBS: Add Source -> Media Source, untick *Local File*, Input `udp://127.0.0.1:5000`, Input Format `mpegts`, Network Buffering 0 MB (the URL and bitrate are set in `config.json` under `obs_stream`).
+
+---
+
+## Requirements & Installation (Windows)
 
 ### 1. Drivers (Zadig)
 You need to replace the default Samsung USB drivers with generic WinUSB drivers for the camera interfaces:
