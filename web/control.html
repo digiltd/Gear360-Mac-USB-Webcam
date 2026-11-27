@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gear 360 Control</title>
+<style>
+  body { margin: 0; padding: 16px; background: #14161a; color: #ddd; font: 15px system-ui, sans-serif; max-width: 520px; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  fieldset { border: 1px solid #333; border-radius: 8px; margin: 0 0 14px; padding: 10px 12px; }
+  legend { color: #8aa; padding: 0 6px; }
+  label { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+  label span { width: 84px; }
+  input[type=range] { flex: 1; }
+  input[type=text], select { flex: 1; background: #1e2127; color: #ddd; border: 1px solid #333;
+                              border-radius: 6px; padding: 6px 8px; }
+  button { background: #2b5cff; color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; }
+  button.alt { background: #333; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  #log { color: #888; font-size: 12px; min-height: 1.2em; }
+</style>
+</head>
+<body>
+<h1>Gear 360 overlays &amp; effects</h1>
+
+<fieldset><legend>Effects</legend>
+  <label><span>Exposure</span><input type="range" data-fx="exposure" min="0.2" max="2.5" step="0.05" value="1"></label>
+  <label><span>Contrast</span><input type="range" data-fx="contrast" min="0.5" max="2" step="0.05" value="1"></label>
+  <label><span>Saturation</span><input type="range" data-fx="saturation" min="0" max="2.5" step="0.05" value="1"></label>
+  <label><span>Vignette</span><input type="range" data-fx="vignette" min="0" max="1" step="0.05" value="0"></label>
+  <div class="row"><button class="alt" id="reset">Reset effects</button></div>
+</fieldset>
+
+<fieldset><legend>Text</legend>
+  <label><span>Text</span><input type="text" id="text" value="Hello from the computer"></label>
+  <label><span>Mode</span>
+    <select id="mode"><option value="hud">Head-locked (HUD)</option><option value="world">World-locked</option></select></label>
+  <label><span>Lon / Lat</span>
+    <input type="text" id="lon" value="0" size="4"><input type="text" id="lat" value="10" size="4"></label>
+  <div class="row"><button id="show">Show</button><button class="alt" id="clear">Clear all</button></div>
+</fieldset>
+<div id="log"></div>
+
+<script>
+const log = (t) => { document.getElementById("log").textContent = t; };
+const post = (m) => fetch("api", { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify(m) }).then(() => log("sent " + JSON.stringify(m))).catch((e) => log(String(e)));
+document.querySelectorAll("[data-fx]").forEach((el) =>
+  el.addEventListener("input", () => post({ type: "effect", name: el.dataset.fx, value: Number(el.value) })));
+document.getElementById("reset").onclick = () => {
+  document.querySelectorAll("[data-fx]").forEach((el) => { el.value = el.dataset.fx === "vignette" ? 0 : 1; });
+  post({ type: "reset_effects" });
+};
+document.getElementById("show").onclick = () => {
+  const world = document.getElementById("mode").value === "world";
+  post({ type: "text", id: world ? "ctl-world" : "ctl-hud", text: document.getElementById("text").value,
+         mode: world ? "world" : "hud", lon: +document.getElementById("lon").value, lat: +document.getElementById("lat").value });
+};
+document.getElementById("clear").onclick = () => post({ type: "clear" });
+</script>
+</body>
+</html>

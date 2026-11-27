@@ -109,13 +109,16 @@ class _LatestFrameTrack(VideoStreamTrack):
 
 class XrStreamer:
     def __init__(self, width: int, height: int, port: int = 8443,
-                 bitrate: int = 6_000_000, on_message=None):
+                 bitrate: int = 6_000_000, on_message=None,
+                 effects=None, overlays=None):
         self.width, self.height = width, height
         self.port = int(port)
         self.bitrate = int(bitrate)
         self.on_message = on_message          # callable(dict) for headset -> Python
         self._pcs: set = set()
         self._channels: set = set()
+        self._overlays: dict = {}             # id -> overlay message (replayed to new headsets)
+        self._effects: dict = {}              # name -> value
         self._frame = None
         self._seq = 0
         self._t0 = time.monotonic()
@@ -139,6 +142,10 @@ class XrStreamer:
         self._ready.wait(10)
         if self._error:
             raise RuntimeError(self._error)
+        for name, value in (effects or {}).items():
+            self.set_effect(name, value)
+        for ov in (overlays or []):
+            self.broadcast(ov)
         print(f"[XR] Open on the headset:  https://{self.ip}:{self.port}")
         print("[XR] (accept the certificate warning once, then press Enter VR)")
 
@@ -154,17 +161,62 @@ class XrStreamer:
             pass  # loop closed during shutdown
 
     def broadcast(self, message: dict) -> None:
-        """Send a JSON message to every connected headset."""
-        data = json.dumps(message)
-
-        def _send():
-            for ch in list(self._channels):
-                if ch.readyState == "open":
-                    ch.send(data)
+        """Apply a control message (see web/app.js handleMessage) and send it to
+        every connected headset. Thread-safe."""
         try:
-            self._loop.call_soon_threadsafe(_send)
+            self._loop.call_soon_threadsafe(self._apply, message)
         except RuntimeError:
             pass
+
+    # Convenience wrappers --------------------------------------------------
+    def set_effect(self, name: str, value) -> None:
+        """name: exposure | contrast | saturation | vignette | tint ([r,g,b])."""
+        self.broadcast({"type": "effect", "name": name, "value": value})
+
+    def reset_effects(self) -> None:
+        self.broadcast({"type": "reset_effects"})
+
+    def show_text(self, id: str, text: str, **opts) -> None:
+        """opts: mode "hud"|"world", pos [x,y,z] (hud, metres), lon/lat/dist (world,
+        degrees/metres; lon 0 = front lens), size (metres wide), color, bg, ttl (s)."""
+        self.broadcast({"type": "text", "id": id, "text": text, **opts})
+
+    def show_marker(self, id: str, lon: float, lat: float, **opts) -> None:
+        """opts: dist, size, color, label, ttl."""
+        self.broadcast({"type": "marker", "id": id, "lon": lon, "lat": lat, **opts})
+
+    def remove(self, id: str) -> None:
+        self.broadcast({"type": "remove", "id": id})
+
+    def clear(self) -> None:
+        self.broadcast({"type": "clear"})
+
+    def _apply(self, msg: dict) -> None:
+        """Runs on the server loop: update replay state, then send to headsets."""
+        t = msg.get("type")
+        if t in ("text", "marker") and msg.get("id") and not msg.get("ttl"):
+            self._overlays[msg["id"]] = msg
+        elif t == "remove":
+            self._overlays.pop(msg.get("id"), None)
+        elif t == "clear":
+            self._overlays.clear()
+        elif t == "effect" and "name" in msg:
+            self._effects[msg["name"]] = msg.get("value")
+        elif t == "reset_effects":
+            self._effects.clear()
+        self._send_all(msg)
+
+    def _send_all(self, msg: dict) -> None:
+        data = json.dumps(msg)
+        for ch in list(self._channels):
+            if ch.readyState == "open":
+                ch.send(data)
+
+    def _replay(self, ch) -> None:
+        for name, value in self._effects.items():
+            ch.send(json.dumps({"type": "effect", "name": name, "value": value}))
+        for msg in self._overlays.values():
+            ch.send(json.dumps(msg))
 
     def close(self) -> None:
         try:
@@ -194,6 +246,7 @@ class XrStreamer:
         self._new_frame = asyncio.Event()
         app = web.Application()
         app.router.add_post("/offer", self._offer)
+        app.router.add_post("/api", self._api)
         app.router.add_get("/", lambda r: web.FileResponse(os.path.join(_WEB_DIR, "index.html")))
         app.router.add_static("/", _WEB_DIR)
         self._runner = web.AppRunner(app, access_log=None)
@@ -201,6 +254,19 @@ class XrStreamer:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(self._crt, self._key)
         await web.TCPSite(self._runner, "0.0.0.0", self.port, ssl_context=ctx).start()
+
+    async def _api(self, request):
+        """POST a control message (or a list of them) as JSON, e.g.
+        curl -k -X POST https://<ip>:8443/api -d '{"type":"text","id":"t","text":"Hi"}'"""
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "invalid JSON"}, status=400)
+        msgs = body if isinstance(body, list) else [body]
+        for m in msgs:
+            if isinstance(m, dict):
+                self._apply(m)
+        return web.json_response({"ok": True, "applied": len(msgs)})
 
     async def _offer(self, request):
         params = await request.json()
@@ -221,11 +287,14 @@ class XrStreamer:
 
             @ch.on("message")
             def _msg(m):
-                if self.on_message:
-                    try:
-                        self.on_message(json.loads(m))
-                    except Exception as e:
-                        print(f"[XR] Bad message from headset: {e}")
+                try:
+                    msg = json.loads(m)
+                    if msg.get("type") == "hello":      # headset ready: bring it up to date
+                        self._replay(ch)
+                    elif self.on_message:
+                        self.on_message(msg)
+                except Exception as e:
+                    print(f"[XR] Bad message from headset: {e}")
 
         await pc.setRemoteDescription(RTCSessionDescription(params["sdp"], params["type"]))
         sender = pc.addTrack(_LatestFrameTrack(self))

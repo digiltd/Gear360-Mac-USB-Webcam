@@ -202,9 +202,15 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     if xr_stream.get("enabled", False):
         try:
             from utils.xr_output import XrStreamer
+            def _on_headset(m):
+                if m.get("type") == "select":   # trigger/click: where the viewer pointed
+                    print(f"[XR] select lon {m['lon']:.0f} lat {m['lat']:.0f}")
             xr = XrStreamer(out_width, out_height,
                             int(xr_stream.get("port", 8443)),
-                            int(xr_stream.get("bitrate", 6_000_000)))
+                            int(xr_stream.get("bitrate", 6_000_000)),
+                            on_message=_on_headset,
+                            effects=xr_stream.get("effects"),
+                            overlays=xr_stream.get("overlays"))
         except Exception as e:
             print(f"[XR] Could not start headset stream: {e}")
 

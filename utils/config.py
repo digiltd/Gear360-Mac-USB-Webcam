@@ -35,6 +35,8 @@ _DEFAULT_CONFIG = {
         "enabled": False,
         "port":    8443,
         "bitrate": 6000000,
+        "effects":  {},   # initial shader effects, e.g. {"vignette": 0.4, "saturation": 1.2}
+        "overlays": [],   # initial overlays, e.g. [{"type":"text","id":"t","text":"Hi"}]
     },
     "stream_quality_profile": 51,
     "brightness":            0,
