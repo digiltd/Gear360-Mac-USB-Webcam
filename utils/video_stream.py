@@ -117,7 +117,7 @@ def _build_pp_pipeline(pp, cv2, np):
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
                    use_virtual_cam=True, post_processing=None,
-                   obs_stream=None):
+                   obs_stream=None, debug_timing=False):
     """4-thread pipeline: decode → post-process → [preview, vcam] (all independent)."""
     try:
         import cv2
@@ -184,6 +184,9 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     obs_queue   = queue.Queue(maxsize=1)  # pp      → OBS encoder
     stop_event  = threading.Event()
 
+    # --- Optional timing stats (config: "debug_timing": true) ---
+    stats = {"dec_ms": [], "pp_ms": [], "age_ms": [], "frames": 0}
+
     def _put_latest(q, item):
         """Non-blocking: drop stale, put newest."""
         try:
@@ -210,13 +213,15 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             for payload in unwrap_stream(ep_in_video):
                 if stop_event.is_set():
                     break
+                t_usb = time.monotonic()
                 packet = av.Packet(payload)
                 packet.pts = None  # skip reorder buffer
                 try:
                     for frame in codec_ctx.decode(packet):
                         # Minimal work: YUV→BGR only, push to pp
                         bgr = frame.to_ndarray(format='bgr24')
-                        _put_latest(raw_queue, bgr)
+                        stats["dec_ms"].append((time.monotonic() - t_usb) * 1000)
+                        _put_latest(raw_queue, (t_usb, bgr))
                 except Exception as de:
                     print(f"[VIDEO] Decode error: {de}")
         except Exception as e:
@@ -237,6 +242,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 _put_latest(obs_queue,   None)
                 break
 
+            t_usb, raw = raw
+            t_pp = time.monotonic()
             try:
                 # Crop (pre-sliced, zero-copy view)
                 cropped = raw[crop_sl]
@@ -256,7 +263,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 print(f"[VIDEO] PP error: {pe}")
                 continue
 
-            _put_latest(frame_queue, frame)
+            stats["pp_ms"].append((time.monotonic() - t_pp) * 1000)
+            _put_latest(frame_queue, (t_usb, frame))
             if vcam:
                 _put_latest(vcam_queue, frame)
             if obs:
@@ -307,6 +315,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         obs_thread.start()
 
     # ── Main thread: preview display only ─────────────────────────────────
+    last_report = time.monotonic()
     try:
         while True:
             try:
@@ -321,6 +330,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
 
             if frame is None:
                 break
+            t_usb, frame = frame
 
             if show_preview:
                 cv2.imshow("Gear 360 Live Preview", frame)
@@ -328,6 +338,20 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                     break
             else:
                 time.sleep(0.001)
+
+            if debug_timing:
+                stats["age_ms"].append((time.monotonic() - t_usb) * 1000)
+                stats["frames"] += 1
+                now = time.monotonic()
+                if now - last_report >= 2.0:
+                    def avg(k):
+                        v = stats[k]; stats[k] = []
+                        return sum(v) / len(v) if v else 0.0
+                    print(f"[TIMING] {stats['frames']/(now-last_report):.1f} fps shown | "
+                          f"decode {avg('dec_ms'):.1f} ms | pp {avg('pp_ms'):.1f} ms | "
+                          f"USB-to-screen {avg('age_ms'):.1f} ms")
+                    stats["frames"] = 0
+                    last_report = now
     except KeyboardInterrupt:
         pass
     finally:

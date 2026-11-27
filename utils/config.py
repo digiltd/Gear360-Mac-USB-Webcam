@@ -107,7 +107,7 @@ def _write_default_config(path: str) -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
-def load_config() -> dict:
+def load_config(overrides: dict | None = None) -> dict:
     """Load, merge, and return the active configuration.
 
     Priority (high → low):
@@ -127,6 +127,13 @@ def load_config() -> dict:
             print(f"[CONFIG] Error reading {path}: {e}")
     else:
         _write_default_config(path)
+
+    # Apply command-line overrides (dicts are merged, scalars replaced)
+    for key, val in (overrides or {}).items():
+        if isinstance(val, dict) and isinstance(user_config.get(key), dict):
+            user_config[key] = {**user_config[key], **val}
+        else:
+            user_config[key] = val
 
     # Resolve the active stream profile
     profile_key, profile_vals = _resolve_profile(user_config)

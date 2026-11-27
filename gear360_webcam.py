@@ -101,7 +101,41 @@ def query_active_resolution(ep_out, ep_in_cctrl,
 # Main
 # ---------------------------------------------------------------------------
 
+def parse_args(argv=None) -> dict:
+    """Parse command-line flags into a config-override dict."""
+    import argparse
+    ap = argparse.ArgumentParser(
+        description="Stream a Samsung Gear 360 (SM-R210) over USB to OBS. "
+                    "Flags override config.json for this run only.")
+    ap.add_argument("--profile", metavar="ID",
+                    help="stream profile, e.g. 1 (dual), 51-1 (front 1080p30), 52-2 (rear 720p)")
+    ap.add_argument("--preview", action=argparse.BooleanOptionalAction,
+                    help="show/hide the local preview window")
+    ap.add_argument("--obs", action=argparse.BooleanOptionalAction,
+                    help="enable/disable the UDP feed to OBS")
+    ap.add_argument("--obs-url", metavar="URL", help="OBS feed target, e.g. udp://127.0.0.1:5000")
+    ap.add_argument("--bitrate", type=int, metavar="BPS", help="OBS encoder bitrate in bits/s")
+    ap.add_argument("--virtual-camera", action=argparse.BooleanOptionalAction,
+                    help="enable/disable the pyvirtualcam output (Windows)")
+    ap.add_argument("--debug-timing", action=argparse.BooleanOptionalAction,
+                    help="print per-stage timing every 2 seconds")
+    a = ap.parse_args(argv)
+
+    o: dict = {}
+    if a.profile is not None:        o["stream_quality_profile"] = a.profile
+    if a.preview is not None:        o["preview"] = a.preview
+    if a.virtual_camera is not None: o["virtual_camera"] = a.virtual_camera
+    if a.debug_timing is not None:   o["debug_timing"] = a.debug_timing
+    obs = {}
+    if a.obs is not None:            obs["enabled"] = a.obs
+    if a.obs_url is not None:        obs["url"] = a.obs_url
+    if a.bitrate is not None:        obs["bitrate"] = a.bitrate
+    if obs:                          o["obs_stream"] = obs
+    return o
+
+
 def main() -> None:
+    overrides = parse_args()
     # Step 0: register emergency cleanup handlers (window close, logoff, etc.)
     register_cleanup_handlers()
 
@@ -112,7 +146,7 @@ def main() -> None:
         verify_drivers(abort_on_failure=True)
 
     # Step 2: load configuration
-    config = load_config()
+    config = load_config(overrides)
 
     # Step 3: switch camera from MTP to VR360 mode
     switch_to_vr360()
@@ -176,6 +210,7 @@ def main() -> None:
             use_virtual_cam=config.get("virtual_camera", True),
             post_processing=config.get("post_processing", {}),
             obs_stream=config.get("obs_stream", {}),
+            debug_timing=config.get("debug_timing", False),
         )
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user")

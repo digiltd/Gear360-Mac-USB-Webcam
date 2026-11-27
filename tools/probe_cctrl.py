@@ -55,7 +55,16 @@ def main():
     print("\nSTREAM START ->", cctrl_send(ep_out, ep_in_cctrl, "CCTRL STREAM START"))
     time.sleep(1.5)
     run(ep_out, ep_in_cctrl, "WHILE STREAMING")
+    # Drain video so the camera can answer STREAM STOP cleanly
+    import threading
+    stop = threading.Event()
+    def _drain():
+        while not stop.is_set():
+            try: ep_in_video.read(65536, timeout=500)
+            except Exception: pass
+    t = threading.Thread(target=_drain, daemon=True); t.start()
     emergency_stop("probe done")
+    stop.set()
 
 if __name__ == "__main__":
     main()
