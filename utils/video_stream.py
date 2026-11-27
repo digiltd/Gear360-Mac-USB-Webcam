@@ -165,7 +165,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             from utils.obs_output import ObsStreamer
             obs = ObsStreamer(obs_stream.get("url", "udp://127.0.0.1:5000"),
                               out_width, out_height, fps,
-                              int(obs_stream.get("bitrate", 8_000_000)))
+                              int(obs_stream.get("bitrate", 8_000_000)),
+                              obs_stream.get("encoder", "auto"))
         except Exception as e:
             print(f"[OBS] Could not start OBS stream: {e}")
 

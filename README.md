@@ -10,7 +10,7 @@ No Zadig/WinUSB or virtual camera driver is needed. The video goes straight into
 2. Quit Image Capture / Android File Transfer first, as they grab the camera in MTP mode.
 3. Optional flags override `config.json` for one run, e.g. `./run_webcam.sh --profile 52-1 --no-preview`
    (`--profile`, `--[no-]preview`, `--[no-]obs`, `--obs-url`, `--bitrate`, `--[no-]debug-timing`; see `--help`).
-4. In OBS: Add Source -> Media Source, untick *Local File*, Input `udp://127.0.0.1:5000`, Input Format `mpegts`, Network Buffering 0 MB (the URL and bitrate are set in `config.json` under `obs_stream`).
+4. In OBS: Add Source -> Media Source, untick *Local File*, Input `udp://127.0.0.1:5000`, Input Format `mpegts`, Network Buffering 0 MB (the URL, bitrate and `encoder` are set in `config.json` under `obs_stream`). For the lowest delay set Network Buffering to its minimum and untick *Use hardware decoding*.
 
 ---
 

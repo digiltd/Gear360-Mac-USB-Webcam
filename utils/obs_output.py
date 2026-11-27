@@ -15,7 +15,8 @@ import av
 
 class ObsStreamer:
     def __init__(self, url: str, width: int, height: int, fps: int,
-                 bitrate: int = 8_000_000):
+                 bitrate: int = 8_000_000, encoder: str = "auto"):
+        self.encoder = encoder
         self.fps = max(1, int(fps))
         self.container = av.open(url, "w", format="mpegts",
                                  options={"pkt_size": "1316"})
@@ -26,10 +27,13 @@ class ObsStreamer:
 
     def _add_stream(self, width, height, bitrate):
         last_err = None
-        for name, opts in (
+        candidates = (
             ("h264_videotoolbox", {"realtime": "1", "profile": "high"}),
             ("libx264", {"preset": "ultrafast", "tune": "zerolatency"}),
-        ):
+        )
+        if self.encoder != "auto":
+            candidates = tuple(c for c in candidates if c[0] == self.encoder) or candidates
+        for name, opts in candidates:
             try:
                 stream = self.container.add_stream(name, rate=self.fps)
                 stream.width, stream.height = width, height

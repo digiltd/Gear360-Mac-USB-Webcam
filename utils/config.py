@@ -27,6 +27,7 @@ _DEFAULT_CONFIG = {
         "enabled": sys.platform != "win32",
         "url":     "udp://127.0.0.1:5000",
         "bitrate": 8000000,
+        "encoder": "libx264",   # "libx264" (lowest latency) | "h264_videotoolbox" | "auto"
     },
     "stream_quality_profile": 51,
     "brightness":            0,

@@ -5,7 +5,8 @@
   "obs_stream": {
     "enabled": true,
     "url": "udp://127.0.0.1:5000",
-    "bitrate": 8000000
+    "bitrate": 8000000,
+    "encoder": "libx264"
   },
   "stream_quality_profile": "1",
   "brightness": 0,
