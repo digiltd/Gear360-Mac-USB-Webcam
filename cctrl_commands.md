@@ -45,10 +45,12 @@ Commands to query camera status and details.
 - `CCTRL GET STATUS TEMPERATURE WARNING LEVEL`
   - Description: Returns the internal heat warning level status.
 - `CCTRL GET STATUS FRAME RATE`
-  - Description: Returns the current stream framerate.
+  - Description: **Not supported** on SM-R210 firmware tested (macOS, 2026-11): replies with a bare NAK (`0x15 0x02 0x03`). Read the fps from the profile instead.
 - `CCTRL GET STATUS BITRATE`
   - Description: Returns the active stream bitrate in bits per second (e.g. `15000000` = 15 Mbps).
 - `CCTRL GET STATUS RESOLUTION`
-  - Description: Returns the stream resolution (e.g. `1920x960` or `1920x1080`).
+  - Description: **Not supported** on SM-R210 firmware tested: replies with a bare NAK (`0x15 0x02 0x03`), before and during streaming. Use `STREAM QUALITY PROFILE CURRENT`, which includes the resolution (e.g. `... SINGLE 52 1280x720_16:9`).
 - `CCTRL GET STATUS OPTICAL METADATA OPAI` / `OPAX`
-  - Description: Retrieves lens calibration / optical metadata parameters.
+  - Description: Retrieves lens calibration / optical metadata parameters. `OPAI` returns an empty payload; `OPAX` returns a binary blob (not text).
+
+All other GET commands above were verified working with `tools/probe_cctrl.py`, both before and during streaming.

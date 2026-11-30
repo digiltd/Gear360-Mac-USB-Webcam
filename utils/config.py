@@ -22,7 +22,21 @@ _DEFAULT_PROFILE = {
 
 _DEFAULT_CONFIG = {
     "preview":               True,
-    "virtual_camera":        True,
+    "obs_stream": {
+        "enabled": True,
+        "mode":    "syphon" if sys.platform == "darwin" else "udp",   # "syphon" | "udp"
+        "syphon_name": "Gear360",
+        "url":     "udp://127.0.0.1:5000",
+        "bitrate": 8000000,
+        "encoder": "libx264",   # "libx264" (lowest latency) | "h264_videotoolbox" | "auto"
+    },
+    "xr_stream": {
+        "enabled": False,
+        "port":    8443,
+        "bitrate": 6000000,
+        "effects":  {},   # initial shader effects, e.g. {"vignette": 0.4, "saturation": 1.2}
+        "overlays": [],   # initial overlays, e.g. [{"type":"text","id":"t","text":"Hi"}]
+    },
     "stream_quality_profile": 51,
     "brightness":            0,
     "contrast":              1.0,
@@ -102,7 +116,7 @@ def _write_default_config(path: str) -> None:
 # Public API
 # ---------------------------------------------------------------------------
 
-def load_config() -> dict:
+def load_config(overrides: dict | None = None) -> dict:
     """Load, merge, and return the active configuration.
 
     Priority (high → low):
@@ -122,6 +136,13 @@ def load_config() -> dict:
             print(f"[CONFIG] Error reading {path}: {e}")
     else:
         _write_default_config(path)
+
+    # Apply command-line overrides (dicts are merged, scalars replaced)
+    for key, val in (overrides or {}).items():
+        if isinstance(val, dict) and isinstance(user_config.get(key), dict):
+            user_config[key] = {**user_config[key], **val}
+        else:
+            user_config[key] = val
 
     # Resolve the active stream profile
     profile_key, profile_vals = _resolve_profile(user_config)

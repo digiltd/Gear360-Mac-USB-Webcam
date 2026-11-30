@@ -71,16 +71,26 @@ def flush_endpoint(ep, timeout: int = 50) -> None:
 
 def cctrl_sequence(ep_out, ep_in, lens_mode: int = 1,
                    stream_quality_profile: int = 51) -> None:
-    """Send the essential CCTRL configuration commands to start the stream."""
+    """Send the essential CCTRL configuration commands to start the stream.
+
+    The camera can be slow to answer after a mode change, so we settle after each
+    command, flush stale data, and use a longer timeout plus one retry.
+    """
     flush_endpoint(ep_in)
+    # Order matters: the profile must be set BEFORE the lens mode. Setting
+    # lens mode 0 (dual) first makes the camera hang on the next command.
     cmds = [
-        f"CCTRL SET STATUS LENS MODE {lens_mode}",
         f"CCTRL SET STATUS STREAM QUALITY PROFILE {stream_quality_profile}",
+        f"CCTRL SET STATUS LENS MODE {lens_mode}",
     ]
     for cmd in cmds:
-        try:
-            resp = cctrl_send(ep_out, ep_in, cmd)
-            print(f"  [{cmd}] -> {resp[:120]}")
-        except Exception as e:
-            print(f"  [{cmd}] ERROR: {e}")
-        time.sleep(0.05)
+        for attempt in (1, 2):
+            try:
+                resp = cctrl_send(ep_out, ep_in, cmd, timeout=8000)
+                print(f"  [{cmd}] -> {resp[:120]}")
+                break
+            except Exception as e:
+                print(f"  [{cmd}] ERROR (attempt {attempt}): {e}")
+                flush_endpoint(ep_in, 200)
+        time.sleep(1.5)       # let the camera finish reconfiguring
+        flush_endpoint(ep_in, 200)

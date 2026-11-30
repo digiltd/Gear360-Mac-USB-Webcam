@@ -116,8 +116,10 @@ def _build_pp_pipeline(pp, cv2, np):
 
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
-                   use_virtual_cam=True, post_processing=None):
-    """4-thread pipeline: decode → post-process → [preview, vcam] (all independent)."""
+                   post_processing=None,
+                   obs_stream=None, debug_timing=False, crop_16_9=True,
+                   xr_stream=None, stitch=None, save_frame=None):
+    """Threaded pipeline: decode → post-process → [preview, OBS, XR] (all independent)."""
     try:
         import cv2
         import numpy as np
@@ -126,11 +128,26 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         print("         pip install opencv-python numpy")
         return
 
+    # --- Dual-fisheye stitching (dual-lens profiles): output is the full 2:1 equirect frame ---
+    stitcher = None
+    if stitch and stitch.get("enabled", False):
+        try:
+            from utils.stitch import DualFisheyeStitcher
+            stitcher = DualFisheyeStitcher(cam_width, cam_height, cfg=stitch)
+            crop_16_9 = False
+            print(f"[STITCH] Dual-fisheye -> equirect {stitcher.out_w}x{stitcher.out_h}")
+        except Exception as e:
+            print(f"[STITCH] Disabled ({e})")
+
     # --- Output resolution and crop slice (computed once, reused per frame) ---
     target_aspect  = 16.0 / 9.0
     current_aspect = cam_width / cam_height
 
-    if current_aspect > target_aspect:
+    if not crop_16_9:
+        # Keep the full camera frame (e.g. 2:1 dual-lens) — no cropping
+        out_width, out_height = cam_width, cam_height
+        crop_sl = (slice(None), slice(None))
+    elif current_aspect > target_aspect:
         # Wider than 16:9 — crop left/right
         out_height = cam_height
         out_width  = int(cam_height * target_aspect)
@@ -143,18 +160,46 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         offset     = (cam_height - out_height) // 2
         crop_sl    = (slice(offset, offset + out_height), slice(None))
 
-    # --- Virtual webcam ---
-    vcam = None
-    if use_virtual_cam:
+    # --- Direct OBS feed: Syphon (macOS, lowest latency) or MPEG-TS over UDP ---
+    obs = None
+    obs_stream = obs_stream or {}
+    if obs_stream.get("enabled", False):
+        mode = obs_stream.get("mode", "udp")
+        if mode == "syphon":
+            try:
+                from utils.syphon_output import SyphonStreamer
+                obs = SyphonStreamer(obs_stream.get("syphon_name", "Gear360"),
+                                     out_width, out_height)
+            except Exception as e:
+                print(f"[SYPHON] Unavailable ({e}); falling back to UDP.")
+                mode = "udp"
+        if obs is None:
+            try:
+                from utils.obs_output import ObsStreamer
+                obs = ObsStreamer(obs_stream.get("url", "udp://127.0.0.1:5000"),
+                                  out_width, out_height, fps,
+                                  int(obs_stream.get("bitrate", 8_000_000)),
+                                  obs_stream.get("encoder", "auto"))
+            except Exception as e:
+                print(f"[OBS] Could not start OBS stream: {e}")
+
+    # --- VR headset feed (WebRTC + WebXR page served over HTTPS) ---
+    xr = None
+    xr_stream = xr_stream or {}
+    if xr_stream.get("enabled", False):
         try:
-            import pyvirtualcam
-            vcam = pyvirtualcam.Camera(width=out_width, height=out_height,
-                                       fps=fps, fmt=pyvirtualcam.PixelFormat.BGR)
-            print(f"[WEBCAM] Sending stream to virtual webcam: {vcam.device}")
-        except ImportError:
-            print("[WEBCAM] Note: pyvirtualcam not installed. Running only local preview.")
+            from utils.xr_output import XrStreamer
+            def _on_headset(m):
+                if m.get("type") == "select":   # trigger/click: where the viewer pointed
+                    print(f"[XR] select lon {m['lon']:.0f} lat {m['lat']:.0f}")
+            xr = XrStreamer(out_width, out_height,
+                            int(xr_stream.get("port", 8443)),
+                            int(xr_stream.get("bitrate", 6_000_000)),
+                            on_message=_on_headset,
+                            effects=xr_stream.get("effects"),
+                            overlays=xr_stream.get("overlays"))
         except Exception as e:
-            print(f"[WEBCAM] Error initializing virtual webcam (missing driver?): {e}")
+            print(f"[XR] Could not start headset stream: {e}")
 
     if show_preview:
         print(f"[OPENCV] Preview window open ({out_width}x{out_height} - 16:9). Press 'q' or 'ESC' to close.")
@@ -167,8 +212,12 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     # --- Queues (maxsize=1 everywhere: always latest frame, never backlog) ---
     raw_queue   = queue.Queue(maxsize=1)  # decode  → pp
     frame_queue = queue.Queue(maxsize=1)  # pp      → preview
-    vcam_queue  = queue.Queue(maxsize=1)  # pp      → vcam
+    obs_queue   = queue.Queue(maxsize=1)  # pp      → OBS encoder
     stop_event  = threading.Event()
+    pp_count    = [0]
+
+    # --- Optional timing stats (config: "debug_timing": true) ---
+    stats = {"dec_ms": [], "pp_ms": [], "age_ms": [], "frames": 0}
 
     def _put_latest(q, item):
         """Non-blocking: drop stale, put newest."""
@@ -196,13 +245,15 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             for payload in unwrap_stream(ep_in_video):
                 if stop_event.is_set():
                     break
+                t_usb = time.monotonic()
                 packet = av.Packet(payload)
                 packet.pts = None  # skip reorder buffer
                 try:
                     for frame in codec_ctx.decode(packet):
                         # Minimal work: YUV→BGR only, push to pp
                         bgr = frame.to_ndarray(format='bgr24')
-                        _put_latest(raw_queue, bgr)
+                        stats["dec_ms"].append((time.monotonic() - t_usb) * 1000)
+                        _put_latest(raw_queue, (t_usb, bgr))
                 except Exception as de:
                     print(f"[VIDEO] Decode error: {de}")
         except Exception as e:
@@ -219,15 +270,22 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 continue
             if raw is None:
                 _put_latest(frame_queue, None)
-                _put_latest(vcam_queue,  None)
+                _put_latest(obs_queue,   None)
                 break
 
+            t_usb, raw = raw
+            t_pp = time.monotonic()
             try:
-                # Crop (pre-sliced, zero-copy view)
-                cropped = raw[crop_sl]
+                if save_frame and pp_count[0] == 150:   # raw frame for lens calibration
+                    cv2.imwrite(save_frame, raw)
+                    print(f"[CALIB] Saved raw {raw.shape[1]}x{raw.shape[0]} frame to {save_frame}")
+                pp_count[0] += 1
 
-                # Resize to output
-                frame = cv2.resize(cropped, (out_width, out_height))
+                if stitcher:
+                    frame = stitcher(raw)
+                else:
+                    # Crop (pre-sliced, zero-copy view), then resize to output
+                    frame = cv2.resize(raw[crop_sl], (out_width, out_height))
 
                 # Contrast / brightness
                 if contrast != 1.0 or brightness != 0:
@@ -241,23 +299,29 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 print(f"[VIDEO] PP error: {pe}")
                 continue
 
-            _put_latest(frame_queue, frame)
-            if vcam:
-                _put_latest(vcam_queue, frame)
+            stats["pp_ms"].append((time.monotonic() - t_pp) * 1000)
+            _put_latest(frame_queue, (t_usb, frame))
+            if obs:
+                _put_latest(obs_queue, frame)
+            if xr:
+                try:
+                    xr.send(frame)   # cheap: colour-convert + hand off to its own loop
+                except Exception as xe:
+                    print(f"[XR] Send error: {xe}")
 
-    # ── Thread 3: Virtual webcam sender ───────────────────────────────────
-    def vcam_thread_func():
+    # ── Thread 3: OBS encoder/sender ──────────────────────────────────────
+    def obs_thread_func():
         while not stop_event.is_set():
             try:
-                frame = vcam_queue.get(timeout=0.1)
+                frame = obs_queue.get(timeout=0.1)
             except queue.Empty:
                 continue
             if frame is None:
                 break
             try:
-                vcam.send(frame)
-            except Exception:
-                pass
+                obs.send(frame)
+            except Exception as e:
+                print(f"[OBS] Send error: {e}")
 
     # --- Start threads ---
     decode_thread = threading.Thread(target=decode_thread_func, daemon=True)
@@ -265,12 +329,13 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     decode_thread.start()
     pp_thread.start()
 
-    vcam_thread = None
-    if vcam:
-        vcam_thread = threading.Thread(target=vcam_thread_func, daemon=True)
-        vcam_thread.start()
+    obs_thread = None
+    if obs:
+        obs_thread = threading.Thread(target=obs_thread_func, daemon=True)
+        obs_thread.start()
 
     # ── Main thread: preview display only ─────────────────────────────────
+    last_report = time.monotonic()
     try:
         while True:
             try:
@@ -285,6 +350,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
 
             if frame is None:
                 break
+            t_usb, frame = frame
 
             if show_preview:
                 cv2.imshow("Gear 360 Live Preview", frame)
@@ -292,11 +358,35 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                     break
             else:
                 time.sleep(0.001)
+
+            if debug_timing:
+                stats["age_ms"].append((time.monotonic() - t_usb) * 1000)
+                stats["frames"] += 1
+                now = time.monotonic()
+                if now - last_report >= 2.0:
+                    def avg(k):
+                        v = stats[k]; stats[k] = []
+                        return sum(v) / len(v) if v else 0.0
+                    print(f"[TIMING] {stats['frames']/(now-last_report):.1f} fps shown | "
+                          f"decode {avg('dec_ms'):.1f} ms | pp {avg('pp_ms'):.1f} ms | "
+                          f"USB-to-screen {avg('age_ms'):.1f} ms")
+                    stats["frames"] = 0
+                    last_report = now
     except KeyboardInterrupt:
         pass
     finally:
         stop_event.set()
-        if vcam:
-            vcam.close()
+        # The decode thread is the only thing reading the camera's video pipe.
+        # Once it exits, hand the pipe to a drain thread *before* the slow closes
+        # below, or the camera stalls and then ignores STREAM STOP (Errno 60).
+        decode_thread.join(timeout=3.0)
+        from utils.cleanup import start_video_drain
+        start_video_drain()
+        if xr:
+            xr.close()
+        if obs:
+            if obs_thread:
+                obs_thread.join(timeout=1.0)
+            obs.close()
         if show_preview:
             cv2.destroyAllWindows()

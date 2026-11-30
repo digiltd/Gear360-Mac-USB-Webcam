@@ -2,7 +2,6 @@
 gear360_webcam.py — Entry point for the Samsung Gear 360 virtual webcam.
 
 Startup sequence:
-  0. Verify WinUSB drivers          (utils/driver_check.py)
   1. Switch camera to VR360 mode    (utils/mtp_switch.py)
   2. Wait for USB re-enumerate
   3. Open USB interfaces
@@ -16,7 +15,7 @@ import sys
 import time
 
 # Force UTF-8 stdout so binary framing bytes from the camera don't produce
-# garbled characters in cmd.exe / Windows Terminal (default cp1252/cp437).
+# garbled characters in the terminal.
 if hasattr(sys.stdout, 'reconfigure'):
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
@@ -25,9 +24,8 @@ if hasattr(sys.stdout, 'reconfigure'):
 
 import usb.core
 import usb.util
-import libusb_package
 
-from utils.driver_check import verify_drivers
+from utils.usb_backend  import get_backend
 from utils.mtp_switch   import switch_to_vr360
 from utils.cctrl        import cctrl_sequence, cctrl_send
 from utils.video_stream import pipe_to_opencv
@@ -47,7 +45,7 @@ def wait_for_vr360(timeout: int = 15):
     """Poll USB until the Gear 360 re-enumerates as a VR360 device."""
     print(f"[USB] Waiting for VR360 device {VID_VR360:04x}:{PID_VR360:04x}...")
     t0      = time.time()
-    backend = libusb_package.get_libusb1_backend()
+    backend = get_backend()
     while time.time() - t0 < timeout:
         dev = usb.core.find(idVendor=VID_VR360, idProduct=PID_VR360, backend=backend)
         if dev:
@@ -62,9 +60,15 @@ def open_interfaces(dev):
     try:
         dev.set_configuration()
     except Exception as e:
-        print(f"[USB] Info: set_configuration failed (normal on Windows): {e}")
+        print(f"[USB] Info: set_configuration failed (normal on macOS): {e}")
 
     intf = dev[0].interfaces()[0]
+    if sys.platform.startswith("linux"):
+        try:
+            if dev.is_kernel_driver_active(intf.bInterfaceNumber):
+                dev.detach_kernel_driver(intf.bInterfaceNumber)
+        except Exception:
+            pass
     usb.util.claim_interface(dev, intf.bInterfaceNumber)
 
     ep_out      = usb.util.find_descriptor(intf, custom_match=lambda e: e.bEndpointAddress == 0x02)
@@ -96,15 +100,62 @@ def query_active_resolution(ep_out, ep_in_cctrl,
 # Main
 # ---------------------------------------------------------------------------
 
+def parse_args(argv=None) -> dict:
+    """Parse command-line flags into a config-override dict."""
+    import argparse
+    ap = argparse.ArgumentParser(
+        description="Stream a Samsung Gear 360 (SM-R210) over USB to OBS. "
+                    "Flags override config.json for this run only.")
+    ap.add_argument("--profile", metavar="ID",
+                    help="stream profile, e.g. 1 (dual), 51-1 (front 1080p30), 52-2 (rear 720p)")
+    ap.add_argument("--preview", action=argparse.BooleanOptionalAction,
+                    help="show/hide the local preview window")
+    ap.add_argument("--obs", action=argparse.BooleanOptionalAction,
+                    help="enable/disable the UDP feed to OBS")
+    ap.add_argument("--crop", action=argparse.BooleanOptionalAction,
+                    help="force/skip the 16:9 crop (default: crop single-lens, keep full frame for dual)")
+    ap.add_argument("--obs-mode", choices=["syphon", "udp"],
+                    help="how to feed OBS: syphon (macOS, lowest latency) or udp (Media Source)")
+    ap.add_argument("--obs-url", metavar="URL", help="OBS feed target, e.g. udp://127.0.0.1:5000")
+    ap.add_argument("--bitrate", type=int, metavar="BPS", help="OBS encoder bitrate in bits/s")
+    ap.add_argument("--xr", action=argparse.BooleanOptionalAction,
+                    help="serve the feed to a VR headset (Quest) at https://<LAN-IP>:<xr-port>")
+    ap.add_argument("--stitch", action=argparse.BooleanOptionalAction,
+                    help="stitch dual-fisheye to equirect (default on for dual-lens profiles)")
+    ap.add_argument("--save-frame", metavar="PNG",
+                    help="save one raw decoded frame to PNG (for lens calibration), then keep streaming")
+    ap.add_argument("--xr-port", type=int, metavar="PORT", help="HTTPS port for the headset page (default 8443)")
+    ap.add_argument("--debug-timing", action=argparse.BooleanOptionalAction,
+                    help="print per-stage timing every 2 seconds")
+    a = ap.parse_args(argv)
+
+    o: dict = {}
+    if a.profile is not None:        o["stream_quality_profile"] = a.profile
+    if a.preview is not None:        o["preview"] = a.preview
+    if a.debug_timing is not None:   o["debug_timing"] = a.debug_timing
+    obs = {}
+    if a.obs is not None:            obs["enabled"] = a.obs
+    if a.crop is not None:           o["crop_to_16_9"] = a.crop
+    if a.obs_mode is not None:       obs["mode"] = a.obs_mode
+    if a.obs_url is not None:        obs["url"] = a.obs_url
+    if a.bitrate is not None:        obs["bitrate"] = a.bitrate
+    if obs:                          o["obs_stream"] = obs
+    if a.stitch is not None:         o["stitch"] = {"enabled": a.stitch}
+    if a.save_frame is not None:     o["save_frame"] = a.save_frame
+    xr = {}
+    if a.xr is not None:             xr["enabled"] = a.xr
+    if a.xr_port is not None:        xr["port"] = a.xr_port
+    if xr:                           o["xr_stream"] = xr
+    return o
+
+
 def main() -> None:
-    # Step 0: register emergency cleanup handlers (window close, logoff, etc.)
+    overrides = parse_args()
+    # Step 0: register emergency cleanup handlers (terminal close, SIGTERM, etc.)
     register_cleanup_handlers()
 
-    # Step 1: verify WinUSB drivers for both Gear 360 USB modes
-    verify_drivers(abort_on_failure=True)
-
     # Step 2: load configuration
-    config = load_config()
+    config = load_config(overrides)
 
     # Step 3: switch camera from MTP to VR360 mode
     switch_to_vr360()
@@ -120,11 +171,11 @@ def main() -> None:
         import traceback
         traceback.print_exc()
         print(f"[USB] ERROR opening interfaces: {e}")
-        print("      Make sure you have installed WinUSB on both interfaces with Zadig")
+        print("      Quit Image Capture / Android File Transfer, and make sure libusb is installed (brew install libusb)")
         sys.exit(1)
 
     # Expose handles so emergency_stop() can reach them from any context
-    register_usb_state(ep_out, ep_in_cctrl, dev)
+    register_usb_state(ep_out, ep_in_cctrl, dev, ep_in_video)
 
     print(
         f"[USB] ep_out=0x{ep_out.bEndpointAddress:02X}  "
@@ -165,8 +216,18 @@ def main() -> None:
             brightness=config.get("brightness", 0),
             contrast=config.get("contrast", 1.0),
             show_preview=config.get("preview", True),
-            use_virtual_cam=config.get("virtual_camera", True),
             post_processing=config.get("post_processing", {}),
+            obs_stream=config.get("obs_stream", {}),
+            xr_stream=config.get("xr_stream", {}),
+            stitch=({**config.get("stitch", {}),
+                     "enabled": config.get("stitch", {}).get("enabled", True)
+                                and config.get("lens_mode", 1) == 0}),
+            save_frame=config.get("save_frame"),
+            debug_timing=config.get("debug_timing", False),
+            # "crop_to_16_9": null/auto = crop single-lens only; true/false forces it
+            crop_16_9=(config.get("lens_mode", 1) != 0
+                       if config.get("crop_to_16_9") in (None, "auto")
+                       else bool(config["crop_to_16_9"])),
         )
     except KeyboardInterrupt:
         print("\n[INFO] Interrupted by user")

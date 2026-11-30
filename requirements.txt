@@ -2,5 +2,7 @@ pyusb
 libusb-package
 opencv-python
 numpy
-pyvirtualcam
 av
+syphon-python; sys_platform == "darwin"
+aiortc
+aiohttp

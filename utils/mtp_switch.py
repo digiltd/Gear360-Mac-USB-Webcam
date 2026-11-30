@@ -1,7 +1,7 @@
 import struct
 import usb.core
 import usb.util
-import libusb_package
+from utils.usb_backend import get_backend, suppress_ptpcamerad
 
 # ---------------------------------------------------------------------------
 # Device identifiers
@@ -72,7 +72,7 @@ def switch_to_vr360() -> None:
     """Send the PTP/MTP sequence that makes the Gear 360 re-enumerate
     as a VR360 streaming device (VID:04e8 PID:a50c).
     """
-    backend = libusb_package.get_libusb1_backend()
+    backend = get_backend()
     dev = usb.core.find(idVendor=VID_MTP, idProduct=PID_MTP, backend=backend)
 
     if not dev:
@@ -80,6 +80,11 @@ def switch_to_vr360() -> None:
         return
 
     print("[MTP] Camera found in MTP mode. Initializing switch...")
+    with suppress_ptpcamerad():
+        _do_switch(dev)
+
+
+def _do_switch(dev) -> None:
     try:
         try:
             dev.set_configuration()
