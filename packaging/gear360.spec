@@ -1,12 +1,12 @@
 # PyInstaller spec for Gear360.app (macOS arm64). Build with packaging/build_app.sh.
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
-datas = [("../web", "web")]
+datas = [("../web", "web"), ("../assets", "assets")]
 binaries = []
 hiddenimports = ["tkinter", "gear360_webcam", "gui.app", "gui.runner"]
 
 for pkg in ["av", "cv2", "syphon", "aiortc", "aioice", "pylibsrtp", "libusb_package",
-            "pyvirtualcam", "objc", "Metal", "Cocoa", "OpenGL"]:
+            "pyvirtualcam", "objc", "Metal", "Cocoa", "OpenGL", "AppKit", "Foundation"]:
     try:
         d, b, h = collect_all(pkg)
         datas += d; binaries += b; hiddenimports += h
@@ -21,6 +21,7 @@ exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="Gear360",
           console=False, target_arch="arm64")
 coll = COLLECT(exe, a.binaries, a.datas, name="Gear360")
 app = BUNDLE(coll, name="Gear360.app", bundle_identifier="net.digisam.gear360",
+             icon="Gear360.icns",
              info_plist={
                  "CFBundleDisplayName": "Gear360",
                  "LSMinimumSystemVersion": "12.0",
