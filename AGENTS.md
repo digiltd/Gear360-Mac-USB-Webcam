@@ -27,6 +27,9 @@ Video framing: chunks `00VD` (video, payload after an 8-byte sub-header is HEVC)
 - macOS prints `objc: Class AVFFrameReceiver is implemented in both ...` (PyAV + OpenCV bundle FFmpeg). Benign so far.
 - Windows support was removed (Zadig/WinUSB check, pyvirtualcam, .bat). Syphon is macOS-only; UDP and XR output are probably portable but untested off macOS.
 
+## Virtual camera (`--vcam`)
+`utils/vcam_output.py` (pyvirtualcam, `obs` backend) writes frames to the OBS Virtual Camera device so no OBS app is needed. `vcam_stream` config block; own queue/thread in `pipe_to_opencv`. Needs OBS installed + its camera extension approved once, and OBS's own virtual camera stopped. pyvirtualcam has no Python 3.15 wheel (requirements marker skips it). Send path verified with synthetic frames; not yet verified end-to-end with the camera.
+
 ## VR headset output (`--xr`)
 `utils/xr_output.py` (aiortc + aiohttp, own asyncio thread) serves `web/` over HTTPS (self-signed cert in `.xr_cert/`, gitignored) and streams the post-processed frame as WebRTC H.264. Quest browser → `https://<LAN-IP>:8443` → three.js sphere + WebXR. `xr_stream` config block; data channel `ctrl` carries JSON (`XrStreamer.broadcast`). Verified in desktop Chromium and working on a real Quest.
 Overlays/effects (Phase 2): JSON messages over the `ctrl` data channel — `text`/`marker` (head-locked `hud` or world-locked `lon`/`lat`/`dist`; lon 0 = front lens), `remove`, `clear`, `effect` (exposure/contrast/saturation/vignette/tint, GLSL in `web/app.js`), `reset_effects`. Drive from Python (`XrStreamer.show_text/show_marker/set_effect/...`), `xr_stream.effects`/`overlays` in config, `POST /api` (JSON object or list; LAN-open, no auth), or the slider page `https://<ip>:8443/control.html`. State is replayed to a headset on connect. Headset→Python: `select` (trigger/click lon/lat) and 5 Hz `pose`.

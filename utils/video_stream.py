@@ -118,7 +118,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    brightness=0, contrast=1.0, show_preview=True,
                    post_processing=None,
                    obs_stream=None, debug_timing=False, crop_16_9=True,
-                   xr_stream=None, stitch=None, save_frame=None):
+                   xr_stream=None, stitch=None, save_frame=None,
+                   vcam_stream=None):
     """Threaded pipeline: decode → post-process → [preview, OBS, XR] (all independent)."""
     try:
         import cv2
@@ -183,6 +184,22 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             except Exception as e:
                 print(f"[OBS] Could not start OBS stream: {e}")
 
+    # --- OBS Virtual Camera (no OBS window needed) via pyvirtualcam ---
+    vcam = None
+    vcam_stream = vcam_stream or {}
+    if vcam_stream.get("enabled", False):
+        try:
+            from utils.vcam_output import VirtualCamStreamer
+            vcam = VirtualCamStreamer(out_width, out_height, fps,
+                                      vcam_stream.get("backend", "obs"))
+        except ImportError:
+            print("[VCAM] pyvirtualcam not installed (pip install pyvirtualcam; "
+                  "needs Python <= 3.14).")
+        except Exception as e:
+            print(f"[VCAM] Could not start virtual camera: {e}\n"
+                  "       Is OBS installed with its virtual camera approved, "
+                  "and not currently running its own virtual camera?")
+
     # --- VR headset feed (WebRTC + WebXR page served over HTTPS) ---
     xr = None
     xr_stream = xr_stream or {}
@@ -213,6 +230,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
     raw_queue   = queue.Queue(maxsize=1)  # decode  → pp
     frame_queue = queue.Queue(maxsize=1)  # pp      → preview
     obs_queue   = queue.Queue(maxsize=1)  # pp      → OBS encoder
+    vcam_queue  = queue.Queue(maxsize=1)  # pp      → virtual camera
     stop_event  = threading.Event()
     pp_count    = [0]
 
@@ -303,6 +321,8 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             _put_latest(frame_queue, (t_usb, frame))
             if obs:
                 _put_latest(obs_queue, frame)
+            if vcam:
+                _put_latest(vcam_queue, frame)
             if xr:
                 try:
                     xr.send(frame)   # cheap: colour-convert + hand off to its own loop
@@ -323,11 +343,30 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             except Exception as e:
                 print(f"[OBS] Send error: {e}")
 
+    # ── Thread 4: virtual camera sender ───────────────────────────────────
+    def vcam_thread_func():
+        while not stop_event.is_set():
+            try:
+                frame = vcam_queue.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if frame is None:
+                break
+            try:
+                vcam.send(frame)
+            except Exception as e:
+                print(f"[VCAM] Send error: {e}")
+
     # --- Start threads ---
     decode_thread = threading.Thread(target=decode_thread_func, daemon=True)
     pp_thread     = threading.Thread(target=pp_thread_func,     daemon=True)
     decode_thread.start()
     pp_thread.start()
+
+    vcam_thread = None
+    if vcam:
+        vcam_thread = threading.Thread(target=vcam_thread_func, daemon=True)
+        vcam_thread.start()
 
     obs_thread = None
     if obs:
@@ -384,6 +423,10 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         start_video_drain()
         if xr:
             xr.close()
+        if vcam:
+            if vcam_thread:
+                vcam_thread.join(timeout=1.0)
+            vcam.close()
         if obs:
             if obs_thread:
                 obs_thread.join(timeout=1.0)

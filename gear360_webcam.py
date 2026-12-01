@@ -120,6 +120,8 @@ def parse_args(argv=None) -> dict:
     ap.add_argument("--bitrate", type=int, metavar="BPS", help="OBS encoder bitrate in bits/s")
     ap.add_argument("--xr", action=argparse.BooleanOptionalAction,
                     help="serve the feed to a VR headset (Quest) at https://<LAN-IP>:<xr-port>")
+    ap.add_argument("--vcam", action=argparse.BooleanOptionalAction,
+                    help="publish to the OBS Virtual Camera directly (OBS app not needed; needs pyvirtualcam)")
     ap.add_argument("--stitch", action=argparse.BooleanOptionalAction,
                     help="stitch dual-fisheye to equirect (default on for dual-lens profiles)")
     ap.add_argument("--save-frame", metavar="PNG",
@@ -140,6 +142,7 @@ def parse_args(argv=None) -> dict:
     if a.obs_url is not None:        obs["url"] = a.obs_url
     if a.bitrate is not None:        obs["bitrate"] = a.bitrate
     if obs:                          o["obs_stream"] = obs
+    if a.vcam is not None:           o["vcam_stream"] = {"enabled": a.vcam}
     if a.stitch is not None:         o["stitch"] = {"enabled": a.stitch}
     if a.save_frame is not None:     o["save_frame"] = a.save_frame
     xr = {}
@@ -219,6 +222,7 @@ def main() -> None:
             post_processing=config.get("post_processing", {}),
             obs_stream=config.get("obs_stream", {}),
             xr_stream=config.get("xr_stream", {}),
+            vcam_stream=config.get("vcam_stream", {}),
             stitch=({**config.get("stitch", {}),
                      "enabled": config.get("stitch", {}).get("enabled", True)
                                 and config.get("lens_mode", 1) == 0}),
