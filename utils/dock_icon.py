@@ -30,3 +30,22 @@ def set_dock_icon(name: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def show_preview_icon() -> None:
+    """Preview window opened: make this process visible in the Dock with the preview icon."""
+    try:
+        from AppKit import NSApplication
+        NSApplication.sharedApplication().setActivationPolicy_(0)   # Regular
+    except Exception:
+        pass
+    set_dock_icon("preview")
+
+
+def hide_preview_icon() -> None:
+    """Preview window closed: drop this process's Dock icon (the stream keeps running)."""
+    try:
+        from AppKit import NSApplication
+        NSApplication.sharedApplication().setActivationPolicy_(1)   # Accessory: no Dock icon
+    except Exception:
+        pass

@@ -10,6 +10,11 @@ import sys
 def run() -> None:
     if "--stream" in sys.argv:
         sys.argv.remove("--stream")
+        # The GUI reads this process's stdout through a pipe; PYTHONUNBUFFERED is not
+        # honoured by the frozen bootloader, so force line buffering (else the GUI
+        # never sees "Preview window open" and stays on "Starting").
+        sys.stdout.reconfigure(line_buffering=True)
+        sys.stderr.reconfigure(line_buffering=True)
         import gear360_webcam
         gear360_webcam.main()
     else:

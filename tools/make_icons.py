@@ -35,17 +35,18 @@ def main() -> None:
     for k in ("on", "off", "preview"):
         cv2.imwrite(os.path.join(ROOT, "assets", f"gear360-{k}.png"),
                     cv2.resize(img[k], (512, 512), interpolation=cv2.INTER_AREA))
-    with tempfile.TemporaryDirectory() as tmp:
-        iset = os.path.join(tmp, "Gear360.iconset")
-        os.makedirs(iset)
-        for s in (16, 32, 128, 256, 512):
-            for scale, suffix in ((1, ""), (2, "@2x")):
-                px = s * scale
-                cv2.imwrite(os.path.join(iset, f"icon_{s}x{s}{suffix}.png"),
-                            cv2.resize(img["app"], (px, px), interpolation=cv2.INTER_AREA))
-        subprocess.run(["iconutil", "-c", "icns", iset, "-o",
-                        os.path.join(ROOT, "packaging", "Gear360.icns")], check=True)
-    print("wrote assets/gear360-{on,off,preview}.png and packaging/Gear360.icns")
+    for key, out in (("app", "Gear360.icns"), ("preview", "Gear360-Preview.icns")):
+        with tempfile.TemporaryDirectory() as tmp:
+            iset = os.path.join(tmp, "x.iconset")
+            os.makedirs(iset)
+            for sz in (16, 32, 128, 256, 512):
+                for scale, suffix in ((1, ""), (2, "@2x")):
+                    px = sz * scale
+                    cv2.imwrite(os.path.join(iset, f"icon_{sz}x{sz}{suffix}.png"),
+                                cv2.resize(img[key], (px, px), interpolation=cv2.INTER_AREA))
+            subprocess.run(["iconutil", "-c", "icns", iset, "-o",
+                            os.path.join(ROOT, "packaging", out)], check=True)
+    print("wrote assets/gear360-{on,off,preview}.png and packaging/Gear360{,-Preview}.icns")
 
 
 if __name__ == "__main__":

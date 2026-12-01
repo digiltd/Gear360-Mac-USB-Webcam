@@ -25,13 +25,20 @@ IDLE, STARTING, STREAMING, STOPPING, ERROR = "Idle", "Starting", "Streaming", "S
 def other_stream_running() -> bool:
     """True if a streamer process (not ours) already holds the camera."""
     # Anchored: a bare "--stream" also matches e.g. Dropbox's "--streaming-schemes".
-    pattern = "Gear360 --stream( |$)" if is_frozen() else "gear360_webcam.py"
+    pattern = "Gear360( Preview)? --stream( |$)" if is_frozen() else "gear360_webcam.py"
     try:
         out = subprocess.run(["pgrep", "-f", pattern],
                              capture_output=True, text=True).stdout.split()
     except Exception:
         return False
     return any(p and int(p) != os.getpid() for p in out)
+
+
+def _frozen_stream_exe() -> str:
+    """The streamer runs from the 'Gear360 Preview' helper bundle (own Dock name/icon)."""
+    helper = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Helpers",
+                          "Gear360 Preview.app", "Contents", "MacOS", "Gear360 Preview")
+    return helper if os.path.exists(helper) else sys.executable
 
 
 class StreamRunner:
@@ -56,7 +63,7 @@ class StreamRunner:
             json.dump(settings, f)
         args = ["--settings-file", self._settings_path, "--control-stdin"]
         if is_frozen():
-            cmd = [sys.executable, "--stream"] + args
+            cmd = [_frozen_stream_exe(), "--stream"] + args
         else:
             cmd = [sys.executable, "-u", os.path.join(ROOT, "gear360_webcam.py")] + args
         env = dict(os.environ, PYTHONUNBUFFERED="1")
