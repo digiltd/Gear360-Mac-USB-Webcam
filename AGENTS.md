@@ -37,6 +37,9 @@ Overlays/effects (Phase 2): JSON messages over the `ctrl` data channel — `text
 ## Dual-lens stitching (`utils/stitch.py`)
 Dual profiles 0/1/2 send **two raw fisheye circles side by side** (not equirect). `DualFisheyeStitcher` remaps them to a 2:1 equirect with a feathered blend (~6 ms @1920x960), on by default for `lens_mode` 0 (`--no-stitch` to disable, `stitch` config block to tune). Measured on the SM-R210: both circles centred, radius ~470 px, left half = front lens, defaults (195° FOV, equidistant) look good. `--save-frame out.png` dumps a raw frame (frame 150) for calibration. Lens B's exposure lags at startup (dark for ~1 s).
 
+## GUI (`gear360_gui.py`, `gui/`)
+Tkinter front-end: `./run_webcam.sh --gui`. Needs Tk in the venv Python (`brew install python-tk@3.14`, then recreate `.venv`). It never talks to the camera: `gui/runner.py` launches `gear360_webcam.py --settings-file <tmp.json> --control-stdin` as a child and stops it with **SIGTERM only** (never SIGKILL). Settings dict = the CLI override shape. Presets (full snapshots) live in `config.json` under `presets` (`utils/presets.py`, atomic writes); built-in camera `profiles` are read-only in the GUI (Save as copy only). Live over stdin (JSON lines handled in `pipe_to_opencv`): `preview`, `brightness`, `contrast`, `post_processing`; everything else (profile, outputs, stitch/crop) needs a restart. stdin EOF in the child = stop request, so a dead GUI still triggers STREAM STOP. Not yet verified with a real camera or Tk window.
+
 ## Tools
 - `./run_webcam.sh [flags]` — venv + deps + run (macOS).
 - `.venv/bin/python tools/probe_cctrl.py` — probe all GET commands (needs the camera, not streaming).

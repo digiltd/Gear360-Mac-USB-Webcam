@@ -15,4 +15,8 @@ if [ ! -d .venv ]; then
   "$PY" -m venv .venv
 fi
 .venv/bin/pip install -q -r requirements.txt
+if [ "$1" = "--gui" ]; then
+  shift
+  exec .venv/bin/python gear360_gui.py "$@"
+fi
 exec .venv/bin/python gear360_webcam.py "$@"

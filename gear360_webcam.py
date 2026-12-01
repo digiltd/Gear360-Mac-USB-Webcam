@@ -129,9 +129,20 @@ def parse_args(argv=None) -> dict:
     ap.add_argument("--xr-port", type=int, metavar="PORT", help="HTTPS port for the headset page (default 8443)")
     ap.add_argument("--debug-timing", action=argparse.BooleanOptionalAction,
                     help="print per-stage timing every 2 seconds")
+    ap.add_argument("--settings-file", metavar="JSON",
+                    help="JSON file of config overrides (used by the GUI); explicit flags still win")
+    ap.add_argument("--control-stdin", action="store_true",
+                    help="accept live JSON control lines on stdin (used by the GUI)")
     a = ap.parse_args(argv)
 
     o: dict = {}
+    if a.settings_file:
+        import json
+        with open(a.settings_file) as f:
+            o = json.load(f)
+    if a.control_stdin:              o["control_stdin"] = True
+    base = o
+    o = {}
     if a.profile is not None:        o["stream_quality_profile"] = a.profile
     if a.preview is not None:        o["preview"] = a.preview
     if a.debug_timing is not None:   o["debug_timing"] = a.debug_timing
@@ -149,7 +160,13 @@ def parse_args(argv=None) -> dict:
     if a.xr is not None:             xr["enabled"] = a.xr
     if a.xr_port is not None:        xr["port"] = a.xr_port
     if xr:                           o["xr_stream"] = xr
-    return o
+    # flags win over the settings file (dict blocks merge key by key)
+    for k, v in o.items():
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            base[k] = {**base[k], **v}
+        else:
+            base[k] = v
+    return base
 
 
 def main() -> None:
@@ -228,6 +245,7 @@ def main() -> None:
                                 and config.get("lens_mode", 1) == 0}),
             save_frame=config.get("save_frame"),
             debug_timing=config.get("debug_timing", False),
+            control_stdin=bool(config.get("control_stdin", False)),
             # "crop_to_16_9": null/auto = crop single-lens only; true/false forces it
             crop_16_9=(config.get("lens_mode", 1) != 0
                        if config.get("crop_to_16_9") in (None, "auto")
