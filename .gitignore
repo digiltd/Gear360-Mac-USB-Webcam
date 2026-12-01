@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .venv/
 .xr_cert/
+build/
+dist/
+.venv-build/

@@ -17,6 +17,7 @@ from tkinter import messagebox, scrolledtext, simpledialog, ttk
 
 from gui import runner as R
 from utils import presets as P
+from utils.dock_icon import set_dock_icon
 
 MODES = {"Dual (360°)": 0, "Front lens": 1, "Rear lens": 2}
 LIVE_KEYS = ("preview", "brightness", "contrast", "post_processing")
@@ -67,6 +68,7 @@ def _have(mod: str) -> bool:
 class App(ttk.Frame):
     def __init__(self, root: tk.Tk):
         super().__init__(root, padding=10)
+        self._dock_on = False
         self.root = root
         self.pack(fill="both", expand=True)
         root.title("Gear 360 Webcam")
@@ -461,6 +463,10 @@ class App(ttk.Frame):
         self.v_status.set(st)
         self.btn_start.config(text="Stop" if self.runner.running else "Start")
         self.btn_start.state(["disabled"] if st == R.STOPPING else ["!disabled"])
+        streaming = st == R.STREAMING
+        if streaming != self._dock_on:
+            self._dock_on = streaming
+            set_dock_icon("on" if streaming else "off")
         if not self.runner.running:
             self.applied = None
             self._update_restart_note()
@@ -482,5 +488,6 @@ class App(ttk.Frame):
 def main():
     root = tk.Tk()
     root.minsize(760, 640)
+    set_dock_icon("off")
     App(root)
     root.mainloop()

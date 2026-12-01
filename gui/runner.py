@@ -15,19 +15,30 @@ import tempfile
 import threading
 import time
 
+from utils.paths import is_frozen, user_data_dir
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 IDLE, STARTING, STREAMING, STOPPING, ERROR = "Idle", "Starting", "Streaming", "Stopping", "Error"
 
 
 def other_stream_running() -> bool:
-    """True if a gear360_webcam.py process (not ours) already holds the camera."""
+    """True if a streamer process (not ours) already holds the camera."""
+    # Anchored: a bare "--stream" also matches e.g. Dropbox's "--streaming-schemes".
+    pattern = "Gear360( Preview)? --stream( |$)" if is_frozen() else "gear360_webcam.py"
     try:
-        out = subprocess.run(["pgrep", "-f", "gear360_webcam.py"],
+        out = subprocess.run(["pgrep", "-f", pattern],
                              capture_output=True, text=True).stdout.split()
     except Exception:
         return False
     return any(p and int(p) != os.getpid() for p in out)
+
+
+def _frozen_stream_exe() -> str:
+    """The streamer runs from the 'Gear360 Preview' helper bundle (own Dock name/icon)."""
+    helper = os.path.join(os.path.dirname(os.path.dirname(sys.executable)), "Helpers",
+                          "Gear360 Preview.app", "Contents", "MacOS", "Gear360 Preview")
+    return helper if os.path.exists(helper) else sys.executable
 
 
 class StreamRunner:
@@ -50,12 +61,16 @@ class StreamRunner:
         fd, self._settings_path = tempfile.mkstemp(prefix="gear360_", suffix=".json")
         with os.fdopen(fd, "w") as f:
             json.dump(settings, f)
-        cmd = [sys.executable, "-u", os.path.join(ROOT, "gear360_webcam.py"),
-               "--settings-file", self._settings_path, "--control-stdin"]
+        args = ["--settings-file", self._settings_path, "--control-stdin"]
+        if is_frozen():
+            cmd = [_frozen_stream_exe(), "--stream"] + args
+        else:
+            cmd = [sys.executable, "-u", os.path.join(ROOT, "gear360_webcam.py")] + args
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
         self.wedged = False
         self._stopping = False
         self.state = STARTING
-        self.proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(cmd, cwd=user_data_dir(), env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, bufsize=1, errors="replace")
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()

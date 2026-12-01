@@ -5,6 +5,7 @@ import usb.core
 import time
 import queue
 import av
+from utils.dock_icon import show_preview_icon, hide_preview_icon
 
 # Keys that close the preview window (q or ESC)
 _QUIT_KEYS = {ord('q'), 27}
@@ -434,6 +435,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                         break
                 elif live["preview_open"]:
                     cv2.destroyAllWindows(); cv2.waitKey(1); live["preview_open"] = False
+                    hide_preview_icon()
                 continue
 
             if frame is None:
@@ -444,12 +446,15 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                 break
             if live["preview"]:
                 cv2.imshow("Gear 360 Live Preview", frame)
+                if not live["preview_open"]:
+                    show_preview_icon()   # distinct Dock icon for the preview process
                 live["preview_open"] = True
                 if cv2.waitKey(1) & 0xFF in _QUIT_KEYS:
                     break
             else:
                 if live["preview_open"]:
                     cv2.destroyAllWindows(); cv2.waitKey(1); live["preview_open"] = False
+                    hide_preview_icon()
                 time.sleep(0.001)
 
             if debug_timing:

@@ -348,3 +348,10 @@ Applied on the computer before the picture goes to the preview, OBS and the head
 - **[Federico Coccarelli's Gear360-Webcam](https://github.com/FedericoCoccarelli/Gear360-Webcam)**, the original project this is forked from, including the reverse-engineered USB/CCTRL protocol. Windows users: use that one.
 - The libusb and PyUSB projects for USB communication.
 - PyAV (HEVC decoding), OpenCV, aiortc and three.js.
+
+
+## Packaged app (macOS, Apple Silicon)
+
+Build: `./packaging/build_app.sh` (needs `brew install python-tk@3.14`), producing `dist/Gear360.app` and `dist/Gear360-arm64.zip`.
+
+Run: unzip, move `Gear360.app` to Applications, then **right-click → Open** the first time (the app is not notarized; or run `xattr -cr Gear360.app`). Settings and presets are stored in `~/Library/Application Support/Gear360/`. Allow the local-network prompt if you use the VR headset output; install OBS for the virtual camera.
