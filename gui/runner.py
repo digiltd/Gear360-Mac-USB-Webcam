@@ -24,7 +24,8 @@ IDLE, STARTING, STREAMING, STOPPING, ERROR = "Idle", "Starting", "Streaming", "S
 
 def other_stream_running() -> bool:
     """True if a streamer process (not ours) already holds the camera."""
-    pattern = " --stream" if is_frozen() else "gear360_webcam.py"
+    # Anchored: a bare "--stream" also matches e.g. Dropbox's "--streaming-schemes".
+    pattern = "Gear360 --stream( |$)" if is_frozen() else "gear360_webcam.py"
     try:
         out = subprocess.run(["pgrep", "-f", pattern],
                              capture_output=True, text=True).stdout.split()
