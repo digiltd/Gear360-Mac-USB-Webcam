@@ -22,10 +22,11 @@
     "enabled": true,
     "saturation": 1,
     "unsharp_msize": 3,
-    "unsharp_amount": 2,
+    "unsharp_amount": 0.5,
     "gamma": 1.0,
     "hue": 0.0,
-    "denoise": true
+    "denoise": true,
+    "denoise_scale": 0.5
   },
   "profiles": {
     "0": {

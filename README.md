@@ -22,14 +22,17 @@ Camera --USB--> this program (decode, stitch, filters) --+--> OBS (Syphon or UDP
 
 ## Quick start
 
+> **Note:** if **Image Capture** or **Android File Transfer** happen to be running, quit them first, as they grab the camera before this tool can.
+
 1. Plug the camera in over USB and switch it on.
-2. Quit **Image Capture** and **Android File Transfer** (they grab the camera first).
-3. Run:
+2. Run:
    ```bash
    ./run_webcam.sh
    ```
    The first run creates a Python virtual environment and installs dependencies. If libusb is missing, `brew install libusb`.
-4. A preview window opens. **Stop with `q` or Esc** in the preview, or Ctrl+C in the terminal. This lets the camera shut its stream down cleanly (see [Troubleshooting](#troubleshooting)).
+3. A preview window opens. **Stop with `q` or Esc** in the preview, or Ctrl+C in the terminal. This lets the camera shut its stream down cleanly (see [Troubleshooting](#troubleshooting)).
+
+
 
 That's the default: profile `1` (dual-lens 360° at 1920x960, 30 fps), stitched, previewed, and published to OBS over Syphon.
 
@@ -106,6 +109,7 @@ Flags override `config.json` **for that run only**. They never write to it. Run 
 | `--bitrate BPS` | Encoder bitrate for UDP mode, in bits per second. |
 | `--crop` / `--no-crop` | Force or skip the 16:9 crop. Default: crop single-lens, keep the full frame for dual-lens. |
 | `--stitch` / `--no-stitch` | Stitch the two fisheye circles into a 360° picture. On by default for dual-lens profiles. |
+| `--vcam` / `--no-vcam` | Publish straight to the **OBS Virtual Camera** with no OBS app running (see [Virtual camera](#virtual-camera-no-obs-app)). |
 | `--xr` / `--no-xr` | Serve the feed to a VR headset (see [VR mode](#vr-mode-quest)). |
 | `--xr-port PORT` | Port for the headset page. Default `8443`. |
 | `--save-frame FILE.png` | Save one raw camera frame to a PNG (for calibrating the stitch), then keep streaming. |
@@ -153,6 +157,9 @@ Prints, every 2 s, the frame rate, decode time, processing time and total "USB-t
 ## OBS
 
 The program feeds OBS directly. No virtual camera or driver install is needed.
+
+### Virtual camera (no OBS app)
+`./run_webcam.sh --vcam --no-obs` makes the camera appear as **OBS Virtual Camera** in Zoom, Meet, FaceTime, etc. without opening OBS. One-time setup: install OBS, open it, click **Start Virtual Camera** once to approve the system extension, then quit OBS. Don't run OBS's own virtual camera at the same time. Needs `pyvirtualcam`, which has no wheel for Python 3.15 yet; use a venv on Python 3.14 or older. `--no-obs` skips the Syphon feed, which you don't need here.
 
 ### Syphon (default, lowest latency)
 In OBS: **Add Source → Syphon Client → `Gear360 (Python)`**. Frames are shared on the GPU with no encoding or buffering. Needs OBS 30+ (built-in Syphon plugin).

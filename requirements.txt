@@ -6,3 +6,4 @@ av
 syphon-python; sys_platform == "darwin"
 aiortc
 aiohttp
+pyvirtualcam; sys_platform == "darwin" and python_version < "3.15"

@@ -30,6 +30,10 @@ _DEFAULT_CONFIG = {
         "bitrate": 8000000,
         "encoder": "libx264",   # "libx264" (lowest latency) | "h264_videotoolbox" | "auto"
     },
+    "vcam_stream": {
+        "enabled": False,   # --vcam: publish to the OBS Virtual Camera without running OBS
+        "backend": "obs",
+    },
     "xr_stream": {
         "enabled": False,
         "port":    8443,
