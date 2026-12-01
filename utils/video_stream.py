@@ -106,9 +106,18 @@ def _build_pp_pipeline(pp, cv2, np):
 
     # --- Denoise (bilateral: edge-preserving, much faster than atadenoise) ---
     if pp.get("denoise", False):
-        def apply_denoise(img):
-            # d=5 keeps it real-time; sigmaColor/sigmaSpace tunable
-            return cv2.bilateralFilter(img, d=5, sigmaColor=50, sigmaSpace=50)
+        # Bilateral cost scales with pixel count, so filter a downscaled copy
+        # (denoise_scale 0.5 = ~4x cheaper) and upscale back. 1.0 = full res.
+        scale = float(pp.get("denoise_scale", 0.5))
+        scale = min(max(scale, 0.25), 1.0)
+        def apply_denoise(img, _s=scale):
+            if _s >= 1.0:
+                return cv2.bilateralFilter(img, d=5, sigmaColor=50, sigmaSpace=50)
+            h, w = img.shape[:2]
+            small = cv2.resize(img, (int(w * _s), int(h * _s)),
+                               interpolation=cv2.INTER_AREA)
+            small = cv2.bilateralFilter(small, d=5, sigmaColor=50, sigmaSpace=50)
+            return cv2.resize(small, (w, h), interpolation=cv2.INTER_LINEAR)
         ops.append(apply_denoise)
 
     return ops
