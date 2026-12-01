@@ -39,4 +39,4 @@ Dual profiles 0/1/2 send **two raw fisheye circles side by side** (not equirect)
 - `.venv/bin/python tools/probe_cctrl.py` — probe all GET commands (needs the camera, not streaming).
 
 ## Repo / git
-`origin` = upstream (FedericoCoccarelli/Gear360-Webcam, no write access); `fork` = digiltd/Gear360-Webcam. Work is on branch `macos-obs-support`. Commit trailer: `Co-Authored-By: Claude ...` as configured by the harness. `.venv/` and `__pycache__/` are gitignored.
+`origin` = upstream (FedericoCoccarelli/Gear360-Webcam, no write access); `fork` = digiltd/Gear360-Mac-USB-Webcam (renamed from Gear360-Webcam; the macOS work was merged to `main` via PR #1). Branch off `main` for new work. Commit trailer: `Co-Authored-By: Claude ...` as configured by the harness. `.venv/` and `__pycache__/` are gitignored.
