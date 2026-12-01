@@ -9,6 +9,8 @@ import os
 import sys
 import json
 
+from utils.paths import user_data_dir
+
 # ---------------------------------------------------------------------------
 # Default values (used when config.json is absent or a key is missing)
 # ---------------------------------------------------------------------------
@@ -74,12 +76,8 @@ _DEFAULT_PROFILES = {
 
 def _config_path() -> str:
     """Return the absolute path to config.json next to the main script."""
-    if getattr(sys, 'frozen', False):
-        base_dir = os.path.dirname(sys.executable)
-    else:
-        # Resolve relative to this file's parent directory (project root)
-        base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    return os.path.join(base_dir, "config.json")
+    # Repo root for source runs; ~/Library/Application Support/Gear360 when frozen.
+    return os.path.join(user_data_dir(), "config.json")
 
 
 def _resolve_profile(user_config: dict) -> tuple[str, dict]:

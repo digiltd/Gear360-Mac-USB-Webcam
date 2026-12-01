@@ -15,15 +15,18 @@ import tempfile
 import threading
 import time
 
+from utils.paths import is_frozen, user_data_dir
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 IDLE, STARTING, STREAMING, STOPPING, ERROR = "Idle", "Starting", "Streaming", "Stopping", "Error"
 
 
 def other_stream_running() -> bool:
-    """True if a gear360_webcam.py process (not ours) already holds the camera."""
+    """True if a streamer process (not ours) already holds the camera."""
+    pattern = " --stream" if is_frozen() else "gear360_webcam.py"
     try:
-        out = subprocess.run(["pgrep", "-f", "gear360_webcam.py"],
+        out = subprocess.run(["pgrep", "-f", pattern],
                              capture_output=True, text=True).stdout.split()
     except Exception:
         return False
@@ -50,12 +53,16 @@ class StreamRunner:
         fd, self._settings_path = tempfile.mkstemp(prefix="gear360_", suffix=".json")
         with os.fdopen(fd, "w") as f:
             json.dump(settings, f)
-        cmd = [sys.executable, "-u", os.path.join(ROOT, "gear360_webcam.py"),
-               "--settings-file", self._settings_path, "--control-stdin"]
+        args = ["--settings-file", self._settings_path, "--control-stdin"]
+        if is_frozen():
+            cmd = [sys.executable, "--stream"] + args
+        else:
+            cmd = [sys.executable, "-u", os.path.join(ROOT, "gear360_webcam.py")] + args
+        env = dict(os.environ, PYTHONUNBUFFERED="1")
         self.wedged = False
         self._stopping = False
         self.state = STARTING
-        self.proc = subprocess.Popen(cmd, cwd=ROOT, stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen(cmd, cwd=user_data_dir(), env=env, stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, bufsize=1, errors="replace")
         threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()

@@ -27,9 +27,10 @@ from aiohttp import web
 from aiortc import RTCPeerConnection, RTCSessionDescription, RTCRtpSender
 from aiortc.mediastreams import VideoStreamTrack
 
-_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_WEB_DIR = os.path.join(_ROOT, "web")
-_CERT_DIR = os.path.join(_ROOT, ".xr_cert")
+from utils.paths import resource_path, user_data_dir
+
+_WEB_DIR = resource_path("web")
+_CERT_DIR = os.path.join(user_data_dir(), ".xr_cert")
 _VIDEO_CLOCK = 90000
 
 
