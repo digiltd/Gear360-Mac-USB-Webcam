@@ -1,4 +1,5 @@
 import struct
+import sys
 import threading
 import usb.core
 import time
@@ -128,7 +129,7 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                    post_processing=None,
                    obs_stream=None, debug_timing=False, crop_16_9=True,
                    xr_stream=None, stitch=None, save_frame=None,
-                   vcam_stream=None):
+                   vcam_stream=None, control_stdin=False):
     """Threaded pipeline: decode → post-process → [preview, OBS, XR] (all independent)."""
     try:
         import cv2
@@ -233,7 +234,11 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
         print("[INFO] Preview GUI disabled. Background stream active. Press Ctrl+C to terminate.")
 
     # --- Pre-build OpenCV post-processing pipeline ---
-    pp_ops = _build_pp_pipeline(post_processing or {}, cv2, np)
+    # Runtime-mutable values (changed live by the GUI over stdin; see control thread)
+    live = {"preview": show_preview, "brightness": brightness, "contrast": contrast,
+            "pp_ops": _build_pp_pipeline(post_processing or {}, cv2, np),
+            "pp": dict(post_processing or {}), "preview_open": False}
+    stop_request = threading.Event()   # set when the controlling GUI goes away
 
     # --- Queues (maxsize=1 everywhere: always latest frame, never backlog) ---
     raw_queue   = queue.Queue(maxsize=1)  # decode  → pp
@@ -315,11 +320,12 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
                     frame = cv2.resize(raw[crop_sl], (out_width, out_height))
 
                 # Contrast / brightness
-                if contrast != 1.0 or brightness != 0:
-                    frame = cv2.convertScaleAbs(frame, alpha=contrast, beta=brightness)
+                c, b = live["contrast"], live["brightness"]
+                if c != 1.0 or b != 0:
+                    frame = cv2.convertScaleAbs(frame, alpha=c, beta=b)
 
                 # OpenCV post-processing filters
-                for op in pp_ops:
+                for op in live["pp_ops"]:
                     frame = op(frame)
 
             except Exception as pe:
@@ -366,6 +372,36 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             except Exception as e:
                 print(f"[VCAM] Send error: {e}")
 
+    # ── Live control: JSON lines on stdin from the GUI ─────────────────────
+    def control_thread_func():
+        import json
+        for line in sys.stdin:
+            try:
+                msg = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            try:
+                if "preview" in msg:
+                    live["preview"] = bool(msg["preview"])
+                if "brightness" in msg:
+                    live["brightness"] = float(msg["brightness"])
+                if "contrast" in msg:
+                    live["contrast"] = float(msg["contrast"])
+                if isinstance(msg.get("post_processing"), dict):
+                    live["pp"] = {**live["pp"], **msg["post_processing"]}
+                    live["pp_ops"] = _build_pp_pipeline(live["pp"], cv2, np)
+                print(f"[CONTROL] applied {sorted(msg)}")
+            except Exception as e:
+                print(f"[CONTROL] bad message {msg}: {e}")
+        # EOF: the GUI exited. Stop cleanly so the camera still gets STREAM STOP.
+        print("[CONTROL] stdin closed - stopping")
+        stop_request.set()
+
+    if control_stdin:
+        threading.Thread(target=control_thread_func, daemon=True).start()
+
     # --- Start threads ---
     decode_thread = threading.Thread(target=decode_thread_func, daemon=True)
     pp_thread     = threading.Thread(target=pp_thread_func,     daemon=True)
@@ -389,22 +425,31 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             try:
                 frame = frame_queue.get(timeout=0.1)
             except queue.Empty:
+                if stop_request.is_set():
+                    break
                 if not decode_thread.is_alive() and not pp_thread.is_alive():
                     break
-                if show_preview:
+                if live["preview"]:
                     if cv2.waitKey(1) & 0xFF in _QUIT_KEYS:
                         break
+                elif live["preview_open"]:
+                    cv2.destroyAllWindows(); cv2.waitKey(1); live["preview_open"] = False
                 continue
 
             if frame is None:
                 break
             t_usb, frame = frame
 
-            if show_preview:
+            if stop_request.is_set():
+                break
+            if live["preview"]:
                 cv2.imshow("Gear 360 Live Preview", frame)
+                live["preview_open"] = True
                 if cv2.waitKey(1) & 0xFF in _QUIT_KEYS:
                     break
             else:
+                if live["preview_open"]:
+                    cv2.destroyAllWindows(); cv2.waitKey(1); live["preview_open"] = False
                 time.sleep(0.001)
 
             if debug_timing:
@@ -440,5 +485,5 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             if obs_thread:
                 obs_thread.join(timeout=1.0)
             obs.close()
-        if show_preview:
+        if live["preview_open"]:
             cv2.destroyAllWindows()
