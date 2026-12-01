@@ -22,14 +22,17 @@ Camera --USB--> this program (decode, stitch, filters) --+--> OBS (Syphon or UDP
 
 ## Quick start
 
+> **Note:** if **Image Capture** or **Android File Transfer** happen to be running, quit them first, as they grab the camera before this tool can.
+
 1. Plug the camera in over USB and switch it on.
-2. Quit **Image Capture** and **Android File Transfer** (they grab the camera first).
-3. Run:
+2. Run:
    ```bash
    ./run_webcam.sh
    ```
    The first run creates a Python virtual environment and installs dependencies. If libusb is missing, `brew install libusb`.
-4. A preview window opens. **Stop with `q` or Esc** in the preview, or Ctrl+C in the terminal. This lets the camera shut its stream down cleanly (see [Troubleshooting](#troubleshooting)).
+3. A preview window opens. **Stop with `q` or Esc** in the preview, or Ctrl+C in the terminal. This lets the camera shut its stream down cleanly (see [Troubleshooting](#troubleshooting)).
+
+
 
 That's the default: profile `1` (dual-lens 360° at 1920x960, 30 fps), stitched, previewed, and published to OBS over Syphon.
 
