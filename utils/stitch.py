@@ -6,9 +6,11 @@ cv2.remap lookup tables once, then per frame does two remaps + a feathered blend
 (~a few ms at 1920x960).
 
 Model: equidistant fisheye (r = R * theta / (fov/2)), lens A looks along +Z
-(centre of the output), lens B looks along -Z. All parameters are tunable in
-config.json under "stitch" because the exact circle centres/radius/FOV of the
-SM-R210 have not been measured yet (use --save-frame to capture a raw frame).
+(centre of the output), lens B looks along -Z. The defaults were measured from a
+2560x1280 raw frame (--save-frame) of one SM-R210: circle edges fitted for
+centre/radius, then FOV and lens B alignment fitted on the lens overlap. All
+values are relative to the frame size and can be overridden in config.json under
+"stitch".
 """
 
 import numpy as np
@@ -25,14 +27,14 @@ def _rot(yaw, pitch, roll):
 
 class DualFisheyeStitcher:
     DEFAULTS = {
-        "fov":     195.0,   # degrees covered by each lens
+        "fov":     192.0,   # degrees covered by each lens
         "feather": 12.0,    # degrees of blend across the 90-degree boundary
         "swap":    False,   # True: right half is the front lens
         # Per-lens image circle, relative to its own square half-frame:
         # cx/cy in [-0.5, 0.5] of the half width/height, radius 1.0 = circle touches the square.
-        "lens_a": {"cx": 0.0, "cy": 0.0, "radius": 1.0},
-        "lens_b": {"cx": 0.0, "cy": 0.0, "radius": 1.0,
-                   "yaw": 0.0, "pitch": 0.0, "roll": 0.0},   # alignment of B relative to A
+        "lens_a": {"cx": -0.001, "cy": 0.0, "radius": 1.003},
+        "lens_b": {"cx": 0.0046, "cy": -0.003, "radius": 1.001,
+                   "yaw": 1.8, "pitch": -2.3, "roll": -0.1},   # alignment of B relative to A
     }
 
     def __init__(self, in_w, in_h, out_w=None, out_h=None, cfg=None):

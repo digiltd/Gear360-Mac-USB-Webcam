@@ -3,6 +3,7 @@ import sys
 import threading
 import usb.core
 import time
+import os
 import queue
 import av
 from utils.dock_icon import show_preview_icon, hide_preview_icon
@@ -123,6 +124,21 @@ def _build_pp_pipeline(pp, cv2, np):
         ops.append(apply_denoise)
 
     return ops
+
+
+def _save_raw_frame(path, frame):
+    """Write one frame to disk (PNG if no extension). Never raises: a bad path
+    must not interrupt the stream."""
+    import cv2
+    if not os.path.splitext(path)[1]:
+        path += ".png"
+    try:
+        if not cv2.imwrite(path, frame):
+            raise OSError("imwrite failed (does the folder exist and is it writable?)")
+    except Exception as e:
+        print(f"[CALIB] Could not save {path}: {e}")
+        return
+    print(f"[CALIB] Saved raw {frame.shape[1]}x{frame.shape[0]} frame to {path}")
 
 
 def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
@@ -309,10 +325,9 @@ def pipe_to_opencv(ep_in_video, fps=30, cam_width=1920, cam_height=960,
             t_usb, raw = raw
             t_pp = time.monotonic()
             try:
-                if save_frame and pp_count[0] == 150:   # raw frame for lens calibration
-                    cv2.imwrite(save_frame, raw)
-                    print(f"[CALIB] Saved raw {raw.shape[1]}x{raw.shape[0]} frame to {save_frame}")
                 pp_count[0] += 1
+                if save_frame and pp_count[0] == 151:   # raw frame for lens calibration
+                    _save_raw_frame(save_frame, raw)
 
                 if stitcher:
                     frame = stitcher(raw)
