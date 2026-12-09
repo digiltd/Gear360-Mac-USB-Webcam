@@ -53,29 +53,29 @@
       "fps": 60,
       "lens_mode": 1
     },
-    "50-2": {
-      "cam_width": 1920,
-      "cam_height": 1080,
-      "fps": 60,
-      "lens_mode": 2
-    },
     "51-1": {
       "cam_width": 1920,
       "cam_height": 1080,
       "fps": 30,
       "lens_mode": 1
     },
-    "51-2": {
-      "cam_width": 1920,
-      "cam_height": 1080,
-      "fps": 30,
-      "lens_mode": 2
-    },
     "52-1": {
       "cam_width": 1280,
       "cam_height": 720,
       "fps": 30,
       "lens_mode": 1
+    },
+    "50-2": {
+      "cam_width": 1920,
+      "cam_height": 1080,
+      "fps": 60,
+      "lens_mode": 2
+    },
+    "51-2": {
+      "cam_width": 1920,
+      "cam_height": 1080,
+      "fps": 30,
+      "lens_mode": 2
     },
     "52-2": {
       "cam_width": 1280,
