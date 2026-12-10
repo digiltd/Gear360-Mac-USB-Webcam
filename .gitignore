@@ -5,3 +5,11 @@ __pycache__/
 build/
 dist/
 .venv-build/
+
+# macOS Finder metadata
+.DS_Store
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes

@@ -12,14 +12,70 @@ import socket
 import sys
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 import webbrowser
 from tkinter import messagebox, scrolledtext, simpledialog, ttk
 
 from gui import runner as R
+from gui import widgets as W
+from gui.status import StatusTracker
+from gui.widgets import PAL
 from utils import presets as P
 from utils.dock_icon import set_dock_icon
 
-MODES = {"Dual (360°)": 0, "Front lens": 1, "Rear lens": 2}
+MODES = {"front": 1, "rear": 2, "both": 0}          # lens picker key -> lens_mode
+LENS_NAMES = {"front": "Front lens", "rear": "Rear lens", "both": "Both lenses"}
+LABEL_W = 112                                        # px reserved for field labels
+
+# "About this section" notes (collapsed by default) and hover tooltips.
+NOTES = {
+    "camera": "Choose the lens and the stream profile the camera sends. Front or Rear at "
+              "1920×1080 @ 30 is the best everyday webcam setting; 60 fps is smoother but uses "
+              "more CPU. Both lenses gives a full 360° image with less detail in each direction. "
+              "Camera changes apply the next time the stream starts.",
+    "outputs": "Choose where the video goes; several outputs can run at once. Syphon is the "
+               "fastest way into OBS on a Mac. Each extra output adds work for every frame, so "
+               "turn off the ones you aren't using.",
+    "post": "Adjusts the picture live while streaming, with no restart. Every filter adds a "
+            "little processing time; denoise is the heaviest, so keep its scale at 0.5 or "
+            "lower. Switch post-processing off for the lowest latency.",
+    "log": "Messages from the camera process. If the camera stops answering or commands time "
+           "out, stop the stream, then unplug or power-cycle the camera before starting again.",
+}
+TIPS = {
+    "preset": "Built-in camera profiles and your saved presets.",
+    "preset_menu": "Save changes to this preset, save them as a new preset, or delete it.",
+    "front": "Front lens only: up to 1920×1080 @ 60 fps, cropped to 16:9 like a normal webcam.",
+    "rear": "Rear lens only: up to 1920×1080 @ 60 fps, cropped to 16:9 like a normal webcam.",
+    "both": "Both lenses stitched into one 360° image (2:1). Up to 1920×960 @ 30 "
+            "or 2560×1280 @ 15.",
+    "resolution": "The profile sent to the camera. Higher resolution or 60 fps uses more CPU. "
+                  "Needs a restart while streaming.",
+    "crop": "Auto crops single-lens video to 16:9 and keeps 360° frames whole. "
+            "On or Off forces it either way.",
+    "stitch": "Joins the two fisheye circles into one 360° image. Off sends the raw "
+              "side-by-side circles.",
+    "syphon": "Shares frames with OBS on this Mac (add a Syphon Client source). "
+              "Lowest latency; the recommended OBS route.",
+    "udp": "Streams encoded video to OBS as a Media Source. Adds noticeable delay; use it "
+           "when Syphon isn't available.",
+    "xr": "Serves a WebXR page on your network. Open the link in the Quest browser to look "
+          "around in 360°.",
+    "vcam": "Feeds the OBS Virtual Camera so Zoom, Meet and others can use it without the "
+            "OBS app open. Needs OBS installed.",
+    "syphon_name": "The name this source shows under in OBS's Syphon Client list.",
+    "udp_url": "Where to send the stream. Use the same address in OBS's Media Source.",
+    "bitrate": "Bits per second for the UDP stream. Higher looks better but needs more bandwidth.",
+    "xr_port": "HTTPS port for the headset page. Allow the self-signed certificate once in "
+               "the headset browser.",
+    "pp_switch": "Turn all post-processing on or off. Off uses the least CPU and latency.",
+    "denoise": "Edge-preserving smoothing for low light or noisy video. The heaviest filter.",
+    "denoise_scale": "Runs denoise at reduced size: 0.5 is about 4× cheaper than 1.0, "
+                     "with slightly softer results.",
+    "start": "Start or stop the camera stream. Stopping always sends the camera a clean stop.",
+    "preview": "Show the local preview window. Can be switched while streaming.",
+    "restart": "Profile, output and crop changes only apply after the stream restarts.",
+}
 LIVE_KEYS = ("preview", "brightness", "contrast", "post_processing")
 
 DEFAULTS = {
@@ -67,7 +123,7 @@ def _have(mod: str) -> bool:
 
 class App(ttk.Frame):
     def __init__(self, root: tk.Tk):
-        super().__init__(root, padding=10)
+        super().__init__(root, padding=0)
         self._dock_on = False
         self.root = root
         self.pack(fill="both", expand=True)
@@ -75,6 +131,7 @@ class App(ttk.Frame):
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.runner = R.StreamRunner()
+        self.status = StatusTracker()
         self.profiles = P.builtin_profiles()
         self.loaded: dict = {}          # snapshot of the selected preset/profile
         self.applied: dict | None = None  # settings the running stream was started with
@@ -100,14 +157,17 @@ class App(ttk.Frame):
         self.v_sharp = v.DoubleVar(); self.v_denoise = v.BooleanVar()
         self.v_dscale = v.DoubleVar()
         self.v_bright = v.DoubleVar(); self.v_contrast = v.DoubleVar()
-        self.v_obs = v.StringVar(value="Off")
+        self.v_obs = v.StringVar(value="off")          # off | syphon | udp (one obs_stream)
+        self.v_syph = v.BooleanVar(); self.v_udp = v.BooleanVar()   # chip views of v_obs
         self.v_syphon_name = v.StringVar(); self.v_udp_url = v.StringVar()
         self.v_bitrate = v.StringVar()
         self.v_xr = v.BooleanVar(); self.v_xr_port = v.StringVar()
         self.v_vcam = v.BooleanVar()
         self.v_preview = v.BooleanVar(value=True)
-        self.v_status = v.StringVar(value=R.IDLE)
-        self.v_note = v.StringVar()
+        self.v_status = v.StringVar(value="Not connected")
+        self.v_hint = v.StringVar()
+        self.v_cam_sum = v.StringVar(); self.v_out_sum = v.StringVar()
+        self.v_pp_sum = v.StringVar(); self.v_log_sum = v.StringVar()
         self.v_resolved = v.StringVar()
         self.v_xr_url = v.StringVar()
         for var in (self.v_crop, self.v_stitch, self.v_pp_on, self.v_sat, self.v_gamma,
@@ -116,110 +176,217 @@ class App(ttk.Frame):
                     self.v_bitrate, self.v_xr, self.v_xr_port, self.v_vcam, self.v_preview,
                     self.v_quality):
             var.trace_add("write", lambda *_: self.on_change())
+        self._syncing = False
+        self.v_syph.trace_add("write", lambda *_: self._chip_obs("syphon", self.v_syph))
+        self.v_udp.trace_add("write", lambda *_: self._chip_obs("udp", self.v_udp))
+        self.v_obs.trace_add("write", lambda *_: self._obs_to_chips())
+
+    def _chip_obs(self, mode, var):
+        """Syphon and UDP share obs_stream, so turning one on turns the other off."""
+        if self._syncing:
+            return
+        if var.get():
+            self.v_obs.set(mode)
+        elif self.v_obs.get() == mode:
+            self.v_obs.set("off")
+
+    def _obs_to_chips(self):
+        self._syncing = True
+        try:
+            self.v_syph.set(self.v_obs.get() == "syphon")
+            self.v_udp.set(self.v_obs.get() == "udp")
+        finally:
+            self._syncing = False
 
     # -------------------------------------------------------------------- UI
     def _build_ui(self):
-        pad = {"padx": 4, "pady": 3}
+        pal = PAL
+        self.root.configure(bg=pal["bg"])
+        st = ttk.Style(self.root)
+        for name in ("Card.TCheckbutton", "Card.TFrame", "Card.TLabel"):
+            st.configure(name, background=pal["card"], foreground=pal["text"])
+        small = tkfont.nametofont("TkDefaultFont").copy()
+        small.configure(size=max(9, int(small.cget("size")) - 1))
+        self._small = small
 
-        # Preset bar
-        bar = ttk.LabelFrame(self, text="Profile / preset", padding=6)
-        bar.pack(fill="x")
-        self.cb_preset = ttk.Combobox(bar, textvariable=self.v_preset, state="readonly", width=44)
-        self.cb_preset.grid(row=0, column=0, **pad)
+        # Footer first so it keeps its place when the window is short.
+        foot = tk.Frame(self, bg=pal["bar"], highlightthickness=0)
+        foot.pack(side="bottom", fill="x")
+        tk.Frame(foot, bg=pal["card_border"], height=1).pack(side="top", fill="x")
+        row = tk.Frame(foot, bg=pal["bar"])
+        row.pack(fill="x", padx=14, pady=10)
+        self.btn_start = W.Pill(row, "Start", command=self.toggle_stream, kind="primary",
+                                height=34, min_width=84, radius=8, bold=True)
+        self.btn_start.pack(side="left")
+        W.Tooltip(self.btn_start, TIPS["start"])
+        self.btn_prev = W.Pill(row, "Preview", variable=self.v_preview, icon=W.eye_icon,
+                               height=34, radius=8)
+        self.btn_prev.pack(side="left", padx=(10, 0))
+        W.Tooltip(self.btn_prev, TIPS["preview"])
+        self.btn_restart = W.Pill(row, "Restart to apply", command=self.restart, height=34, radius=8)
+        W.Tooltip(self.btn_restart, TIPS["restart"])
+        self.status_lbl = tk.Label(row, textvariable=self.v_status, bg=pal["bar"], fg=pal["idle"],
+                                   font=self._bold())
+        self.status_lbl.pack(side="right")
+        self.status_dot = tk.Canvas(row, width=10, height=10, bg=pal["bar"], highlightthickness=0)
+        self.status_dot.pack(side="right", padx=(0, 6))
+        # Fix-it hint, shown under the buttons only when something has gone wrong.
+        self.hint_lbl = tk.Label(foot, textvariable=self.v_hint, bg=pal["bar"], fg=pal["text"],
+                                 font=small, justify="left", anchor="w")
+        foot.bind("<Configure>", lambda e: self.hint_lbl.config(wraplength=max(200, e.width - 28)))
+
+        area = W.ScrollArea(self, bg=pal["bg"])
+        area.pack(side="top", fill="both", expand=True)
+        body = area.inner
+        gap = {"fill": "x", "padx": 14, "pady": (0, 10)}
+
+        # Toolbar: preset + actions menu + lens picker
+        bar = tk.Frame(body, bg=pal["bg"])
+        bar.pack(fill="x", padx=14, pady=(14, 4))
+        self.cb_preset = ttk.Combobox(bar, textvariable=self.v_preset, state="readonly", width=10)
+        self.cb_preset.pack(side="left", fill="x", expand=True)
+        W.Tooltip(self.cb_preset, TIPS["preset"])
         self.cb_preset.bind("<<ComboboxSelected>>", lambda _e: self.on_select_preset())
-        self.btn_save = ttk.Button(bar, text="Save", command=self.save_existing)
-        self.btn_save.grid(row=0, column=1, **pad)
-        ttk.Button(bar, text="Save as copy…", command=self.save_copy).grid(row=0, column=2, **pad)
-        self.btn_del = ttk.Button(bar, text="Delete", command=self.delete_preset)
-        self.btn_del.grid(row=0, column=3, **pad)
-        self.lbl_mod = ttk.Label(bar, text="", foreground="#b36b00")
-        self.lbl_mod.grid(row=1, column=0, columnspan=4, sticky="w", padx=4)
-
-        cols = ttk.Frame(self)
-        cols.pack(fill="x", pady=6)
-        left = ttk.Frame(cols); left.pack(side="left", fill="both", expand=True, anchor="n")
-        right = ttk.Frame(cols); right.pack(side="left", fill="both", expand=True, anchor="n")
+        self.preset_menu = tk.Menu(self, tearoff=0)
+        self.preset_menu.add_command(label="Save", command=self.save_existing)
+        self.preset_menu.add_command(label="Save as copy…", command=self.save_copy)
+        self.preset_menu.add_separator()
+        self.preset_menu.add_command(label="Delete preset", command=self.delete_preset)
+        mb = W.Pill(bar, "•••", height=28, radius=7, bg=pal["bg"])
+        mb.command = lambda: self.preset_menu.tk_popup(mb.winfo_rootx(),
+                                                       mb.winfo_rooty() + mb.winfo_height())
+        mb.pack(side="left", padx=(6, 0))
+        W.Tooltip(mb, TIPS["preset_menu"])
+        self.lbl_mod = tk.Label(body, text="", bg=pal["bg"], fg=pal["modified"], font=small,
+                                anchor="w")
+        self._spacer = tk.Frame(body, bg=pal["bg"], height=6)
+        self._spacer.pack(fill="x")
 
         # Camera
-        cam = ttk.LabelFrame(left, text="Camera", padding=6)
-        cam.pack(fill="x", pady=(0, 6))
-        ttk.Label(cam, text="Lens").grid(row=0, column=0, sticky="w", **pad)
-        self.cb_mode = ttk.Combobox(cam, textvariable=self.v_mode, state="readonly",
-                                    values=list(MODES), width=16)
-        self.cb_mode.grid(row=0, column=1, **pad)
-        self.cb_mode.bind("<<ComboboxSelected>>", lambda _e: self.on_mode())
-        ttk.Label(cam, text="Resolution").grid(row=1, column=0, sticky="w", **pad)
-        self.cb_quality = ttk.Combobox(cam, textvariable=self.v_quality, state="readonly", width=30)
-        self.cb_quality.grid(row=1, column=1, **pad)
-        ttk.Label(cam, textvariable=self.v_resolved, foreground="gray").grid(
-            row=2, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Label(cam, text="Crop to 16:9").grid(row=3, column=0, sticky="w", **pad)
-        ttk.Combobox(cam, textvariable=self.v_crop, state="readonly", width=8,
-                     values=["auto", "on", "off"]).grid(row=3, column=1, sticky="w", **pad)
-        self.chk_stitch = ttk.Checkbutton(cam, text="Stitch dual fisheye → equirect",
-                                          variable=self.v_stitch)
-        self.chk_stitch.grid(row=4, column=0, columnspan=2, sticky="w", **pad)
+        cam = W.Section(body, "Camera", self.v_cam_sum, opened=True, note=NOTES["camera"])
+        self.sections = {"camera": cam}
+        cam.pack(**gap)
+        b = cam.body
+        W.LensPicker(b, self.v_mode, command=self.on_mode,
+                     tips={k: TIPS[k] for k in ("front", "rear", "both")}).pack(fill="x", pady=(2, 8))
+        self.cb_quality = ttk.Combobox(b, textvariable=self.v_quality, state="readonly", width=10)
+        self._field(b, "Resolution", self.cb_quality, tip=TIPS["resolution"])
+        self._field(b, "Crop to 16:9", ttk.Combobox(b, textvariable=self.v_crop, state="readonly",
+                                                    values=["auto", "on", "off"], width=8),
+                    fill=False, tip=TIPS["crop"])
+        self.chk_stitch = ttk.Checkbutton(b, text="Stitch dual fisheye → equirect",
+                                          variable=self.v_stitch, style="Card.TCheckbutton")
+        W.Tooltip(self.chk_stitch, TIPS["stitch"])
+        self.chk_stitch.pack(anchor="w", pady=(4, 0))
 
-        # Outputs
-        out = ttk.LabelFrame(left, text="Outputs", padding=6)
-        out.pack(fill="x")
-        ttk.Label(out, text="OBS").grid(row=0, column=0, sticky="w", **pad)
-        modes = ["Off", "UDP"]
-        if sys.platform == "darwin" and _have("syphon"):
-            modes.insert(1, "Syphon (macOS)")
-        ttk.Combobox(out, textvariable=self.v_obs, state="readonly", values=modes,
-                     width=16).grid(row=0, column=1, sticky="w", **pad)
-        ttk.Label(out, text="Syphon name").grid(row=1, column=0, sticky="w", **pad)
-        ttk.Entry(out, textvariable=self.v_syphon_name, width=22).grid(row=1, column=1, **pad)
-        ttk.Label(out, text="UDP url").grid(row=2, column=0, sticky="w", **pad)
-        ttk.Entry(out, textvariable=self.v_udp_url, width=22).grid(row=2, column=1, **pad)
-        ttk.Label(out, text="UDP bitrate").grid(row=3, column=0, sticky="w", **pad)
-        ttk.Entry(out, textvariable=self.v_bitrate, width=12).grid(row=3, column=1, sticky="w", **pad)
-        xr = ttk.Checkbutton(out, text="Quest / VR headset (WebXR)", variable=self.v_xr)
-        xr.grid(row=4, column=0, columnspan=2, sticky="w", **pad)
-        ttk.Label(out, text="XR port").grid(row=5, column=0, sticky="w", **pad)
-        ttk.Entry(out, textvariable=self.v_xr_port, width=8).grid(row=5, column=1, sticky="w", **pad)
-        link = ttk.Label(out, textvariable=self.v_xr_url, foreground="#1a5fb4", cursor="hand2")
-        link.grid(row=6, column=0, columnspan=2, sticky="w", **pad)
+        # Outputs: one chip per output; settings show only for the ones that are on.
+        out = W.Section(body, "Outputs", self.v_out_sum, note=NOTES["outputs"])
+        self.sections["outputs"] = out
+        out.pack(**gap)
+        b = out.body
+        chips = tk.Frame(b, bg=pal["card"])
+        chips.pack(fill="x", pady=(2, 6))
+        self.syphon_ok = sys.platform == "darwin" and _have("syphon")
+        if self.syphon_ok:
+            c = W.Pill(chips, "Syphon", variable=self.v_syph, bg=pal["card"])
+            c.pack(side="left", padx=(0, 6)); W.Tooltip(c, TIPS["syphon"])
+        c = W.Pill(chips, "UDP", variable=self.v_udp, bg=pal["card"])
+        c.pack(side="left", padx=(0, 6)); W.Tooltip(c, TIPS["udp"])
+        c = W.Pill(chips, "Quest / WebXR", variable=self.v_xr, bg=pal["card"])
+        c.pack(side="left", padx=(0, 6)); W.Tooltip(c, TIPS["xr"])
+        self.chip_vcam = W.Pill(chips, "Virtual camera", variable=self.v_vcam, bg=pal["card"])
+        self.chip_vcam.pack(side="left"); W.Tooltip(self.chip_vcam, TIPS["vcam"])
+        self.vcam_ok = _have("pyvirtualcam")
+        if not self.vcam_ok:
+            self.chip_vcam.set_enabled(False)
+
+        self.d_syph = tk.Frame(b, bg=pal["card"])
+        self._field(self.d_syph, "Syphon name", self._entry(self.d_syph, textvariable=self.v_syphon_name),
+                    tip=TIPS["syphon_name"])
+        self.d_udp = tk.Frame(b, bg=pal["card"])
+        self._field(self.d_udp, "UDP url", self._entry(self.d_udp, textvariable=self.v_udp_url),
+                    tip=TIPS["udp_url"])
+        self._field(self.d_udp, "UDP bitrate", self._entry(self.d_udp, textvariable=self.v_bitrate, width=12),
+                    fill=False, tip=TIPS["bitrate"])
+        self.d_xr = tk.Frame(b, bg=pal["card"])
+        self._field(self.d_xr, "XR port", self._entry(self.d_xr, textvariable=self.v_xr_port, width=8),
+                    fill=False, tip=TIPS["xr_port"])
+        link = tk.Label(self.d_xr, textvariable=self.v_xr_url, bg=pal["card"], fg=pal["link"],
+                        cursor="hand2", font=small, anchor="w")
+        link.pack(fill="x", padx=(LABEL_W, 0), pady=(0, 2))
         link.bind("<Button-1>", lambda _e: self.v_xr_url.get().startswith("https")
                   and webbrowser.open(self.v_xr_url.get()))
-        vc = ttk.Checkbutton(out, text="OBS Virtual Camera (no OBS app needed)", variable=self.v_vcam)
-        vc.grid(row=7, column=0, columnspan=2, sticky="w", **pad)
-        if not _have("pyvirtualcam"):
-            vc.state(["disabled"]); vc.config(text=vc.cget("text") + " – pyvirtualcam not installed")
+        self.d_vcam = tk.Label(b, bg=pal["card"], fg=pal["muted"], font=small, anchor="w",
+                               justify="left", wraplength=380,
+                               text="Virtual camera: no OBS app needed. Stop OBS's own virtual camera first.")
+        self.d_none = tk.Label(b, bg=pal["card"], fg=pal["muted"], font=small, anchor="w")
+        self._details = [(self.d_syph, lambda s: s["obs_stream"]["enabled"] and s["obs_stream"]["mode"] == "syphon"),
+                         (self.d_udp, lambda s: s["obs_stream"]["enabled"] and s["obs_stream"]["mode"] == "udp"),
+                         (self.d_xr, lambda s: s["xr_stream"]["enabled"]),
+                         (self.d_vcam, lambda s: s["vcam_stream"]["enabled"])]
 
-        # Post-processing
-        pp = ttk.LabelFrame(right, text="Post-processing (live)", padding=6)
-        pp.pack(fill="x")
-        ttk.Checkbutton(pp, text="Enabled", variable=self.v_pp_on).grid(
-            row=0, column=0, columnspan=3, sticky="w", **pad)
-        self._slider(pp, 1, "Saturation", self.v_sat, 0.0, 2.5)
-        self._slider(pp, 2, "Gamma", self.v_gamma, 0.5, 2.5)
-        self._slider(pp, 3, "Hue shift", self.v_hue, -90, 90)
-        self._slider(pp, 4, "Sharpen", self.v_sharp, 0.0, 2.0)
-        ttk.Checkbutton(pp, text="Denoise", variable=self.v_denoise).grid(
-            row=5, column=0, sticky="w", **pad)
-        self._slider(pp, 6, "Denoise scale", self.v_dscale, 0.25, 1.0)
-        self._slider(pp, 7, "Brightness", self.v_bright, -100, 100)
-        self._slider(pp, 8, "Contrast", self.v_contrast, 0.5, 2.0)
+        # Post-processing (live), with its on/off switch in the header
+        pp = W.Section(body, "Post-processing", self.v_pp_sum, note=NOTES["post"])
+        self.sections["post"] = pp
+        pp.pack(**gap)
+        sw = W.Switch(pp.right, self.v_pp_on, bg=pal["card"])
+        sw.pack(); W.Tooltip(sw, TIPS["pp_switch"])
+        b = pp.body
+        self._slider(b, "Saturation", self.v_sat, 0.0, 2.5)
+        self._slider(b, "Gamma", self.v_gamma, 0.5, 2.5)
+        self._slider(b, "Hue shift", self.v_hue, -90, 90)
+        self._slider(b, "Sharpen", self.v_sharp, 0.0, 2.0)
+        self._slider(b, "Brightness", self.v_bright, -100, 100)
+        self._slider(b, "Contrast", self.v_contrast, 0.5, 2.0)
+        self._field(b, "Denoise", W.Switch(b, self.v_denoise, bg=pal["card"]), fill=False,
+                    tip=TIPS["denoise"])
+        self._slider(b, "Denoise scale", self.v_dscale, 0.25, 1.0, tip=TIPS["denoise_scale"])
 
-        # Controls
-        ctl = ttk.Frame(self)
-        ctl.pack(fill="x", pady=4)
-        self.btn_start = ttk.Button(ctl, text="Start", command=self.toggle_stream, width=10)
-        self.btn_start.pack(side="left", padx=4)
-        self.btn_restart = ttk.Button(ctl, text="Restart to apply", command=self.restart)
-        ttk.Checkbutton(ctl, text="Preview window", variable=self.v_preview).pack(side="left", padx=10)
-        ttk.Label(ctl, textvariable=self.v_status, font=("", 12, "bold")).pack(side="right", padx=8)
-        ttk.Label(ctl, textvariable=self.v_note, foreground="#b36b00").pack(side="right")
-
-        self.log = scrolledtext.ScrolledText(self, height=9, state="disabled", font=("Menlo", 10))
+        # Log
+        lg = W.Section(body, "Log", self.v_log_sum, note=NOTES["log"])
+        self.sections["log"] = lg
+        lg.pack(**gap)
+        self.log = scrolledtext.ScrolledText(lg.body, height=10, state="disabled", font=("Menlo", 10),
+                                             bg=pal["log_bg"], fg=pal["text"], relief="flat",
+                                             highlightthickness=1,
+                                             highlightbackground=pal["card_border"])
         self.log.pack(fill="both", expand=True)
+        self.log_section = lg
 
-    def _slider(self, parent, row, label, var, lo, hi):
-        ttk.Label(parent, text=label).grid(row=row, column=0, sticky="w", padx=4)
-        ttk.Scale(parent, from_=lo, to=hi, variable=var, length=170).grid(row=row, column=1, padx=4)
-        ttk.Label(parent, width=5, textvariable=var).grid(row=row, column=2)
+    def _entry(self, parent, **kw):
+        return tk.Entry(parent, relief="flat", bd=4, bg=PAL["control"], fg=PAL["text"],
+                        insertbackground=PAL["text"], highlightthickness=1,
+                        highlightbackground=PAL["control_border"], highlightcolor=PAL["accent"], **kw)
+
+    def _bold(self):
+        f = tkfont.nametofont("TkDefaultFont").copy()
+        f.configure(weight="bold")
+        return f
+
+    def _field(self, parent, label, widget, fill=True, tip=None):
+        row = tk.Frame(parent, bg=PAL["card"])
+        row.pack(fill="x", pady=3)
+        tk.Label(row, text=label, bg=PAL["card"], fg=PAL["muted"], anchor="w",
+                 width=0).place(x=0, rely=0.5, anchor="w")
+        row.configure(height=30)
+        widget.pack(in_=row, side="left", padx=(LABEL_W, 0), fill="x" if fill else None,
+                    expand=fill)
+        tk.Misc.lift(widget, row)
+        if tip:
+            W.Tooltip(widget, tip)
+        return row
+
+    def _slider(self, parent, label, var, lo, hi, tip=None):
+        row = tk.Frame(parent, bg=PAL["card"])
+        row.pack(fill="x", pady=1)
+        tk.Label(row, text=label, bg=PAL["card"], fg=PAL["muted"], anchor="w").place(
+            x=0, rely=0.5, anchor="w")
+        tk.Label(row, textvariable=var, bg=PAL["card"], fg=PAL["muted"], width=5,
+                 anchor="e").pack(side="right")
+        sc = ttk.Scale(row, from_=lo, to=hi, variable=var)
+        sc.pack(side="left", fill="x", expand=True, padx=(LABEL_W, 8), pady=4)
+        if tip:
+            W.Tooltip(sc, tip)
         # tidy float display
         var.trace_add("write", lambda *_a, v=var: self._round(v))
 
@@ -283,8 +450,9 @@ class App(ttk.Frame):
             settings = _merge(DEFAULTS, P.load_presets().get(key, {}))
         self.form_from_settings(settings)
         self.loaded = self.settings_from_form()
-        self.btn_save.state(["disabled"] if kind == "builtin" else ["!disabled"])
-        self.btn_del.state(["disabled"] if kind == "builtin" else ["!disabled"])
+        st = "disabled" if kind == "builtin" else "normal"
+        self.preset_menu.entryconfigure("Save", state=st)
+        self.preset_menu.entryconfigure("Delete preset", state=st)
         self.on_change()
 
     def save_existing(self):
@@ -339,8 +507,8 @@ class App(ttk.Frame):
             self.v_dscale.set(pp.get("denoise_scale", 0.5))
             self.v_bright.set(s["brightness"]); self.v_contrast.set(s["contrast"])
             o = s["obs_stream"]
-            self.v_obs.set("Off" if not o.get("enabled") else
-                           "UDP" if o.get("mode") == "udp" else "Syphon (macOS)")
+            mode = "udp" if o.get("mode") == "udp" or not self.syphon_ok else "syphon"
+            self.v_obs.set(mode if o.get("enabled") else "off")
             self.v_syphon_name.set(o.get("syphon_name", "Gear360"))
             self.v_udp_url.set(o.get("url", "")); self.v_bitrate.set(str(o.get("bitrate", 8000000)))
             self.v_xr.set(bool(s["xr_stream"].get("enabled")))
@@ -376,7 +544,7 @@ class App(ttk.Frame):
                 "denoise": bool(self.v_denoise.get()),
                 "denoise_scale": num(self.v_dscale, float, 0.5)},
             "obs_stream": {
-                "enabled": obs != "Off", "mode": "udp" if obs == "UDP" else "syphon",
+                "enabled": obs != "off", "mode": "udp" if obs == "udp" else "syphon",
                 "syphon_name": self.v_syphon_name.get() or "Gear360",
                 "url": self.v_udp_url.get(), "bitrate": num(self.v_bitrate, int, 8000000)},
             "xr_stream": {"enabled": bool(self.v_xr.get()),
@@ -393,15 +561,48 @@ class App(ttk.Frame):
         self.v_resolved.set(f"{p.get('cam_width')}x{p.get('cam_height')} @ {p.get('fps')} fps"
                             if p else "")
         dual = p.get("lens_mode") == 0
-        self.chk_stitch.state(["!disabled"] if dual else ["disabled"])
+        self._refresh_view(s, p)
         self.v_xr_url.set(f"https://{_lan_ip()}:{s['xr_stream']['port']}" if s["xr_stream"]["enabled"] else "")
-        self.lbl_mod.config(text="● modified – use Save / Save as copy to keep changes"
-                            if s != self.loaded else "")
+        modified = s != self.loaded
+        self.lbl_mod.config(text="● Modified: use ••• › Save or Save as copy to keep changes"
+                            if modified else "")
+        if modified and not self.lbl_mod.winfo_manager():
+            self.lbl_mod.pack(fill="x", padx=16, pady=(0, 2), before=self._spacer)
+        elif not modified and self.lbl_mod.winfo_manager():
+            self.lbl_mod.pack_forget()
         if self.runner.running and self.applied is not None:
             if self._live_job:
                 self.after_cancel(self._live_job)
             self._live_job = self.after(150, self.push_live)
             self._update_restart_note()
+
+    def _refresh_view(self, s: dict, p: dict):
+        """Section summaries, the dual-only stitch box and per-output detail rows."""
+        lens_key = self.v_mode.get()
+        res = f"{p.get('cam_width')}×{p.get('cam_height')} @ {p.get('fps')}" if p else ""
+        self.v_cam_sum.set(" · ".join(x for x in (LENS_NAMES.get(lens_key, ""), res) if x))
+        if lens_key == "both":
+            if not self.chk_stitch.winfo_manager():
+                self.chk_stitch.pack(anchor="w", pady=(4, 0))
+        else:
+            self.chk_stitch.pack_forget()
+        o = s["obs_stream"]
+        outs = [o["enabled"] and ("UDP" if o["mode"] == "udp" else "Syphon"),
+                s["xr_stream"]["enabled"] and "Quest", s["vcam_stream"]["enabled"] and "Virtual cam"]
+        outs = [x for x in outs if x]
+        self.v_out_sum.set(", ".join(outs) if outs else "None")
+        self.v_pp_sum.set("On" if s["post_processing"]["enabled"] else "Off")
+        for frame, _ in self._details:
+            frame.pack_forget()
+        self.d_none.pack_forget()
+        for frame, shown in self._details:
+            if shown(s):
+                frame.pack(fill="x", pady=(2, 0))
+        if not outs or not self.vcam_ok:
+            self.d_none.config(text="No outputs on: only the preview window will show video."
+                               if not outs else
+                               "Virtual camera unavailable: pyvirtualcam is not installed.")
+            self.d_none.pack(fill="x", pady=(4, 0))
 
     def _restart_diff(self) -> bool:
         s = self.settings_from_form()
@@ -409,10 +610,9 @@ class App(ttk.Frame):
 
     def _update_restart_note(self):
         need = self.applied is not None and self._restart_diff()
-        self.v_note.set("Changes need a restart" if need else "")
-        if need:
-            self.btn_restart.pack(side="left", padx=4)
-        else:
+        if need and not self.btn_restart.winfo_manager():
+            self.btn_restart.pack(side="left", padx=(10, 0), after=self.btn_prev)
+        elif not need and self.btn_restart.winfo_manager():
             self.btn_restart.pack_forget()
 
     def push_live(self):
@@ -439,6 +639,7 @@ class App(ttk.Frame):
             return
         s = self.settings_from_form()
         self.applied = copy.deepcopy(s)
+        self.status.reset()
         self.runner.start(s)
         self._update_restart_note()
 
@@ -457,12 +658,42 @@ class App(ttk.Frame):
                 self.log.insert("end", line + "\n")
                 self.log.see("end")
                 self.log.config(state="disabled")
+                self.v_log_sum.set(line if len(line) <= 48 else line[:47] + "…")
+                self.status.feed(line)
         except Exception:
             pass
         st = self.runner.state
-        self.v_status.set(st)
-        self.btn_start.config(text="Stop" if self.runner.running else "Start")
-        self.btn_start.state(["disabled"] if st == R.STOPPING else ["!disabled"])
+        problem = self.status.problem is not None
+        if st == R.STOPPING:
+            text = "Stopping…"
+        elif problem or self.runner.running:
+            text = self.status.text()
+        else:
+            text = "Not connected"
+        self.v_status.set(text)
+        hint = self.status.hint or ""
+        if hint != self.v_hint.get():
+            self.v_hint.set(hint)
+            if hint:
+                self.hint_lbl.pack(side="top", fill="x", padx=14, pady=(0, 10))
+            else:
+                self.hint_lbl.pack_forget()
+        self.btn_start.configure_pill(text="Stop" if self.runner.running else "Start",
+                                      kind="danger" if self.runner.running else "primary")
+        self.btn_start.set_enabled(st != R.STOPPING)
+        if problem:
+            color = PAL["danger"]
+        elif st == R.STREAMING:
+            color = PAL["ok"]
+        elif self.runner.running:
+            color = PAL["accent"]
+        else:
+            color = PAL["idle"]
+        if color != getattr(self, "_status_color", None):
+            self._status_color = color
+            self.status_lbl.config(fg=color)
+            self.status_dot.delete("all")
+            self.status_dot.create_oval(1, 1, 9, 9, fill=color, outline=color)
         streaming = st == R.STREAMING
         if streaming != self._dock_on:
             self._dock_on = streaming
@@ -487,7 +718,9 @@ class App(ttk.Frame):
 
 def main():
     root = tk.Tk()
-    root.minsize(760, 640)
+    W.init_palette(root)
+    root.geometry("500x820")
+    root.minsize(460, 420)
     set_dock_icon("off")
     App(root)
     root.mainloop()
