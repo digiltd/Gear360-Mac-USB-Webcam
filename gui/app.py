@@ -18,6 +18,7 @@ from tkinter import messagebox, scrolledtext, simpledialog, ttk
 
 from gui import runner as R
 from gui import widgets as W
+from gui.status import StatusTracker
 from gui.widgets import PAL
 from utils import presets as P
 from utils.dock_icon import set_dock_icon
@@ -130,6 +131,7 @@ class App(ttk.Frame):
         root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         self.runner = R.StreamRunner()
+        self.status = StatusTracker()
         self.profiles = P.builtin_profiles()
         self.loaded: dict = {}          # snapshot of the selected preset/profile
         self.applied: dict | None = None  # settings the running stream was started with
@@ -162,7 +164,8 @@ class App(ttk.Frame):
         self.v_xr = v.BooleanVar(); self.v_xr_port = v.StringVar()
         self.v_vcam = v.BooleanVar()
         self.v_preview = v.BooleanVar(value=True)
-        self.v_status = v.StringVar(value=R.IDLE)
+        self.v_status = v.StringVar(value="Not connected")
+        self.v_hint = v.StringVar()
         self.v_cam_sum = v.StringVar(); self.v_out_sum = v.StringVar()
         self.v_pp_sum = v.StringVar(); self.v_log_sum = v.StringVar()
         self.v_resolved = v.StringVar()
@@ -227,6 +230,10 @@ class App(ttk.Frame):
         self.status_lbl.pack(side="right")
         self.status_dot = tk.Canvas(row, width=10, height=10, bg=pal["bar"], highlightthickness=0)
         self.status_dot.pack(side="right", padx=(0, 6))
+        # Fix-it hint, shown under the buttons only when something has gone wrong.
+        self.hint_lbl = tk.Label(foot, textvariable=self.v_hint, bg=pal["bar"], fg=pal["text"],
+                                 font=small, justify="left", anchor="w")
+        foot.bind("<Configure>", lambda e: self.hint_lbl.config(wraplength=max(200, e.width - 28)))
 
         area = W.ScrollArea(self, bg=pal["bg"])
         area.pack(side="top", fill="both", expand=True)
@@ -632,6 +639,7 @@ class App(ttk.Frame):
             return
         s = self.settings_from_form()
         self.applied = copy.deepcopy(s)
+        self.status.reset()
         self.runner.start(s)
         self._update_restart_note()
 
@@ -651,15 +659,36 @@ class App(ttk.Frame):
                 self.log.see("end")
                 self.log.config(state="disabled")
                 self.v_log_sum.set(line if len(line) <= 48 else line[:47] + "…")
+                self.status.feed(line)
         except Exception:
             pass
         st = self.runner.state
-        self.v_status.set(st)
+        problem = self.status.problem is not None
+        if st == R.STOPPING:
+            text = "Stopping…"
+        elif problem or self.runner.running:
+            text = self.status.text()
+        else:
+            text = "Not connected"
+        self.v_status.set(text)
+        hint = self.status.hint or ""
+        if hint != self.v_hint.get():
+            self.v_hint.set(hint)
+            if hint:
+                self.hint_lbl.pack(side="top", fill="x", padx=14, pady=(0, 10))
+            else:
+                self.hint_lbl.pack_forget()
         self.btn_start.configure_pill(text="Stop" if self.runner.running else "Start",
                                       kind="danger" if self.runner.running else "primary")
         self.btn_start.set_enabled(st != R.STOPPING)
-        color = {R.STREAMING: PAL["ok"], R.ERROR: PAL["danger"],
-                 R.STARTING: PAL["accent"], R.STOPPING: PAL["accent"]}.get(st, PAL["idle"])
+        if problem:
+            color = PAL["danger"]
+        elif st == R.STREAMING:
+            color = PAL["ok"]
+        elif self.runner.running:
+            color = PAL["accent"]
+        else:
+            color = PAL["idle"]
         if color != getattr(self, "_status_color", None):
             self._status_color = color
             self.status_lbl.config(fg=color)
